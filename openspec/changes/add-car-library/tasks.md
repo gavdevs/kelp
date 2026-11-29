@@ -33,28 +33,28 @@ Environment: JDK 17 and an Android SDK platform 36 may only exist at `/tmp/kelp-
 
 ## 3. Kelp — declaration
 
-- [ ] 3.1 `server/src/main/AndroidManifest.xml`: `LightAudioService` entry with `exported="true"` +
+- [x] 3.1 `server/src/main/AndroidManifest.xml`: `LightAudioService` entry with `exported="true"` +
       `tools:replace`, both intent-filter actions, and the car descriptor meta-data.
-- [ ] 3.2 Add `server/src/main/res/xml/automotive_app_desc.xml` naming `media`.
+- [x] 3.2 Add `server/src/main/res/xml/automotive_app_desc.xml` naming `media`.
 - [ ] 3.3 Inspect the merged manifest (`:app:processDebugMainManifest`) and record the result in
       `evidence.md`.
 
 ## 4. Kelp — library provider
 
-- [ ] 4.1 `KelpCarLibrary`: root and folder children over existing catalog code, with the `mediaId`
+- [x] 4.1 `KelpCarLibrary`: root and folder children over existing catalog code, with the `mediaId`
       grammar from `design.md`; register it in `KelpBootstrapProvider`.
 - [ ] 4.2 Paging: ≤50 per page, next page fetched when the delivered page is exhausted.
-- [ ] 4.3 Search mapping to catalog results; blank query short-circuits.
-- [ ] 4.4 Signed-out and failure paths: empty children, single log line, no binder exception.
-- [ ] 4.5 Tests: id parse/format round trip; tree ordering; paging cursor handling; blank search.
+- [x] 4.3 Search mapping to catalog results; blank query short-circuits.
+- [x] 4.4 Signed-out and failure paths: empty children, single log line, no binder exception.
+- [x] 4.5 Tests: id parse/format round trip; tree ordering; paging cursor handling; blank search.
 
 ## 5. Kelp — play by id
 
-- [ ] 5.1 `onPlayMediaId` resolving context per id kind, starting the SDK queue at the chosen track via
+- [x] 5.1 `onPlayMediaId` resolving context per id kind, starting the SDK queue at the chosen track via
       the existing `LightAudioQueueSessions.start` path.
-- [ ] 5.2 Container ids (`albums:`, `playlists:`, `mixes:`) start at track zero.
-- [ ] 5.3 Unknown ids refused and logged.
-- [ ] 5.4 Tests: each id kind resolves to the expected queue and start index; unknown id refuses.
+- [x] 5.2 Container ids (`albums:`, `playlists:`, `mixes:`) start at track zero.
+- [x] 5.3 Unknown ids refused and logged.
+- [x] 5.4 Tests: each id kind resolves to the expected queue and start index; unknown id refuses.
 
 ## 6. Verification
 
