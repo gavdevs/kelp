@@ -29,6 +29,7 @@ class KelpBootstrapProvider : ContentProvider() {
         KelpRuntime.tidalAuth()?.credentialsProvider?.let { provider ->
             KelpServiceMethods.initializeCatalog(TidalCatalog(provider))
         }
+        KelpServiceMethods.configureCarLibrary()
         return true
     }
 
