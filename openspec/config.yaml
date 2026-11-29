@@ -1,0 +1,32 @@
+schema: spec-driven
+
+context: |
+  Language: English. Keep OpenSpec headings and SHALL/MUST keywords in English.
+  Project: Kelp — a TIDAL client tool for the Light Phone III. Repo gavdevs/kelp, app id from
+  lighttool.toml, sideload-only (Light's hosted builder cannot ship it: it ignores companion
+  modules and does not allowlist the TIDAL SDK).
+  Modules: :app (Light SDK tool module — UI only, never imports TIDAL, okhttp, Media3 or :server),
+  :protocol (pure Kotlin/JVM RPC contracts and domain models), :server (unrestricted Android
+  library merged runtime-only into the APK — all TIDAL work).
+  SDK: gavdevs/light-sdk fork, composite build from ../light-sdk (default) or -Pkelp.sdkPath. The
+  fork carries the streaming-queue API Kelp needs; Kelp and its companion SDK changes ship together.
+  Playback: the Light SDK owns the player, queue, media session and background service
+  (LightAudioQueueSessions + detached MediaSessionService). Kelp owns TIDAL stream resolution.
+  Never introduce a second player, session or media notification.
+  Auth: two TIDAL sessions — developer-app PKCE for the v2 catalog API, first-party PKCE
+  (TidalStreamingAuth) for full-length streams. Do not collapse them.
+  Device: Light Phone III, e-ink, low RAM; LightOS theming, ink/paper palette, no brand colour.
+  Constraints: only implemented settings are surfaced; nothing is reported as sent/played/liked
+  before the service confirms it; TIDAL attribution rules apply to every surface showing TIDAL
+  metadata; a paid TIDAL subscription is required and never worked around.
+  openspec/specs describes evidenced behaviour after acceptance; changes holds proposed deltas;
+  openspec/roadmap.md owns sequencing.
+
+rules:
+  proposal:
+    - State explicitly what is out of scope.
+    - Name the repository (kelp, light-sdk fork, or the local Gearslip fork) every change touches.
+  tasks:
+    - One commit per task group; gates are :protocol:test, :app:testDebugUnitTest,
+      :server:testDebugUnitTest, :app:assembleDebug, plus scripts/build-release.sh when server code changes.
+    - Device or car acceptance items stay unchecked until a human runs them.
