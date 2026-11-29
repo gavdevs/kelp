@@ -45,10 +45,28 @@ Kelp is **sideload-only** today. It can't go through Light's hosted tool builder
 - LOSSLESS streaming by default (falls back to lower quality if needed)
 - SDK-owned background playback, track transitions, and system media controls
 - Follows LightOS theming and hardware-button navigation
+- In the car: [Gearslip](https://github.com/twinksoftware/Gearslip) lists Kelp as a media app, browses the saved library and starts playback (see *In the car* below)
 
 Loading audio is distinct from playing; preparation failures remain visible in Now Playing. Returning from playback keeps loaded browse results. Settings exposes continuous playback and sign-out, with read-only information about the actual streaming policy. Nonfunctional quality, normalization, explicit-filter, and offline controls are not presented as working features.
 
 Background playback is not persistent playback recovery: force-stop, reboot, or process loss clears the in-memory queue. Leaving Kelp does not stop an active session; signing out does.
+
+### In the car
+
+Kelp declares the `car-media` capability, so the APK exports its audio service with the legacy
+`android.media.browse.MediaBrowserService` action and the Android Auto `media` descriptor. Gearslip — an
+Android Auto host that runs on the phone rather than on Google's stack — then lists Kelp with the rest of
+the media apps, browses **Playlists, Artists, Albums, Songs and Mixes**, searches the library and starts
+playback from anything it shows.
+
+- There is still one session: the car's transport buttons and the phone drive the same queue.
+- Browsing never disturbs playback; the library is read on demand, and each folder returns at most 50
+  entries with a **More** row for the next page.
+- Playback started in the car is ordinary SDK playback: it continues when Kelp's UI closes, and the
+  in-memory queue is still lost on force-stop or reboot.
+- Like and dislike are not part of this yet.
+- The official TIDAL app does not allow third-party hosts to browse its library, which is why Kelp is the
+  app that gives TIDAL to Gearslip.
 
 ## Build it yourself
 

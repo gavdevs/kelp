@@ -34,6 +34,25 @@ Only documented include paths belong in requests. A relationship endpoint's incl
 
 The public API does not expose a third-party playback-history resource, and `playQueues` is internal-access only. Kelp's Home therefore contains the public daily, discovery, and new-release mix resources plus a short saved-playlists section. The dedicated Playlists tab displays the saved playlist collection.
 
+## Car library surface
+
+The car host (Gearslip) does not talk to TIDAL. It binds the exported `LightAudioService`, asks the
+`LightAudioLibrary` provider for a tree, searches it, and starts playback with `playFromMediaId`. So the car
+surface adds **no new TIDAL endpoints**: `KelpCarLibrary` in `:server` reads the same collection, artist,
+album, playlist and mix resources listed above, through the same catalog layer the screens use.
+
+Two consequences worth keeping true:
+
+- A car queue start is an ordinary SDK queue start, and continuous playback is read from the same persisted
+  preference the player uses rather than assumed on.
+- Folders answer at most 50 entries and hand out a **More** node for the next cursor; the provider interface
+  carries no page or exhaustion signal, so the cursor stays inside the provider and is never exposed as a
+  number. Extending the interface with `page`/`pageSize` is recorded follow-up work.
+
+Reading the library never changes the queue, and no car request may create a second player, session or
+notification.
+
+
 ## Playback and quality
 
 Stream entitlement depends on the OAuth client. Developer-app tokens only resolve 30-second previews. Kelp therefore uses a second PKCE sign-in with TIDAL's first-party Android client ID. This client supports clear streams without a Widevine CDM. The login screen chains catalog and playback sign-ins in one WebView.
