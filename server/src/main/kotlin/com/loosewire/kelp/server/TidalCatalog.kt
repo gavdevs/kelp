@@ -21,6 +21,8 @@ import com.tidal.sdk.tidalapi.generated.apis.UserCollectionPlaylists.CollectionV
 import com.tidal.sdk.tidalapi.generated.models.AlbumsItemsMultiRelationshipDataDocument
 import com.tidal.sdk.tidalapi.generated.models.AlbumsResourceObject
 import com.tidal.sdk.tidalapi.generated.models.ArtistsResourceObject
+import com.tidal.sdk.tidalapi.generated.models.ArtworksAttributes
+import com.tidal.sdk.tidalapi.generated.models.ArtworksResourceObject
 import com.tidal.sdk.tidalapi.generated.models.IncludedInner
 import com.tidal.sdk.tidalapi.generated.models.PlaylistsItemsMultiRelationshipDataDocument
 import com.tidal.sdk.tidalapi.generated.models.PlaylistsResourceObject
@@ -34,6 +36,7 @@ import com.tidal.sdk.tidalapi.networking.RetrofitProvider
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -44,6 +47,45 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+/** The resource kinds whose cover art is exposed to the player and car library. */
+enum class CatalogArtworkKind {
+    Album,
+    Playlist,
+    Track,
+}
+
+/** The provider-owned mix groups, in the order the car library shows them. */
+enum class CarMixGroup(val title: String) {
+    Daily("Daily mixes"),
+    Discovery("Discovery mixes"),
+    NewRelease("New-release mixes"),
+}
+
+/**
+ * Thread-safe map of catalog resource ids to real TIDAL image URLs.
+ *
+ * Values are only ever stored from fetched JSON:API documents; an entry is never
+ * derived from a media id.
+ */
+internal class TidalArtworkCache {
+    private val urls = ConcurrentHashMap<String, String>()
+
+    fun put(kind: CatalogArtworkKind, id: String, url: String?) {
+        if (id.isBlank() || url.isNullOrBlank()) return
+        urls[key(kind, id)] = url
+    }
+
+    fun putAll(artwork: Map<CatalogArtworkKind, Map<String, String>>) {
+        artwork.forEach { (kind, byId) ->
+            byId.forEach { (id, url) -> put(kind, id, url) }
+        }
+    }
+
+    fun get(kind: CatalogArtworkKind, id: String): String? = urls[key(kind, id)]
+
+    private fun key(kind: CatalogArtworkKind, id: String): String = "${kind.name}:$id"
+}
 
 /**
  * Server-side catalog repository. Fetches saved releases from the TIDAL v2 API
@@ -74,17 +116,66 @@ class TidalCatalog(
     private val discoveryMixesApi = client.createUserDiscoveryMixes()
     private val newReleaseMixesApi = client.createUserNewReleaseMixes()
     private val trackApi = client.createTracks()
+    private val artworkCache = TidalArtworkCache()
+
+    override fun artworkUri(kind: CatalogArtworkKind, id: String): String? =
+        artworkCache.get(kind, id)
 
     override suspend fun collection(cursor: String?): Page<ReleaseSummary> {
         val response = albumsApi.userCollectionAlbumsIdRelationshipsItemsGet(
             id = "me",
             pageCursor = cursor,
             sort = listOf(SortByDateAddedDescending),
-            include = listOf("items"),
+            include = listOf("items.coverArt"),
         )
         val body = response.successBody("collection")
+        cacheArtwork(body.included)
         return TidalCatalogMapper.mapResponse(body)
     }
+
+    override suspend fun playlists(cursor: String?): Page<PlaylistSummary> = playlistPage(cursor)
+
+    override suspend fun mixes(
+        group: CarMixGroup,
+        cursor: String?,
+    ): Page<PlaylistSummary> = when (group) {
+        CarMixGroup.Daily -> {
+            val body = dailyMixesApi.userDailyMixesIdRelationshipsItemsGet(
+                id = "me",
+                pageCursor = cursor,
+                include = listOf("items.coverArt"),
+            ).successBody("daily mixes")
+            playlistPage(body.data.orEmpty().map { it.id }, body.included.orEmpty(), body.links.next)
+        }
+
+        CarMixGroup.Discovery -> {
+            val body = discoveryMixesApi.userDiscoveryMixesIdRelationshipsItemsGet(
+                id = "me",
+                pageCursor = cursor,
+                include = listOf("items.coverArt"),
+            ).successBody("discovery mixes")
+            playlistPage(body.data.orEmpty().map { it.id }, body.included.orEmpty(), body.links.next)
+        }
+
+        CarMixGroup.NewRelease -> {
+            val body = newReleaseMixesApi.userNewReleaseMixesIdRelationshipsItemsGet(
+                id = "me",
+                pageCursor = cursor,
+                include = listOf("items.coverArt"),
+            ).successBody("new release mixes")
+            playlistPage(body.data.orEmpty().map { it.id }, body.included.orEmpty(), body.links.next)
+        }
+    }
+
+    override suspend fun albumTracks(
+        album: ReleaseSummary,
+        cursor: String?,
+    ): Page<TrackSummary> = albumTrackPage(album, cursor)
+
+    override suspend fun playlistTracks(
+        playlist: PlaylistSummary,
+        cursor: String?,
+    ): Page<TrackSummary> = playlistTrackPage(playlist, cursor)
 
     override suspend fun artists(cursor: String?): Page<ArtistSummary> {
         val response = artistsApi.userCollectionArtistsIdRelationshipsItemsGet(
@@ -113,9 +204,10 @@ class TidalCatalog(
     override suspend fun search(query: String): SearchResults {
         val response = searchApi.searchResultsGet(
             query = query,
-            include = "artists,albums.artists,tracks,playlists",
+            include = "artists,albums.artists,albums.coverArt,tracks,playlists.coverArt",
         )
         val body = response.successBody("search results")
+        cacheArtwork(body)
         val results = TidalCatalogMapper.mapSearchJson(body)
         return results.copy(tracks = enrichedTracks(results.tracks.map { it.id }))
     }
@@ -126,7 +218,11 @@ class TidalCatalog(
         cursor: String?,
     ): SearchResults {
         val relationship = section.relationshipName
-        val include = if (section == SearchSection.Albums) "$relationship.artists" else relationship
+        val include = when (section) {
+            SearchSection.Albums -> "$relationship.artists,$relationship.coverArt"
+            SearchSection.Playlists -> "$relationship.coverArt"
+            else -> relationship
+        }
         var combined = SearchResults(emptyList(), emptyList(), emptyList())
         val seenCursors = mutableSetOf<String?>()
         var nextCursor = cursor
@@ -144,8 +240,10 @@ class TidalCatalog(
                     pageCursor = continuation.pageCursor,
                 )
             }
+            val raw = response.successBody("search results")
+            cacheArtwork(raw)
             val page = TidalCatalogMapper.mapSearchJson(
-                response.successBody("search results"),
+                raw,
                 section,
                 continuation?.searchId,
             )
@@ -168,22 +266,20 @@ class TidalCatalog(
     override suspend fun home(): HomeFeed {
         val daily = dailyMixesApi.userDailyMixesIdRelationshipsItemsGet(
             id = "me",
-            include = listOf("items"),
+            include = listOf("items.coverArt"),
         ).successBody("daily mixes")
         val discovery = discoveryMixesApi.userDiscoveryMixesIdRelationshipsItemsGet(
             id = "me",
-            include = listOf("items"),
+            include = listOf("items.coverArt"),
         ).successBody("discovery mixes")
         val newReleases = newReleaseMixesApi.userNewReleaseMixesIdRelationshipsItemsGet(
             id = "me",
-            include = listOf("items"),
+            include = listOf("items.coverArt"),
         ).successBody("new release mixes")
-        val playlists = playlistCollectionApi.userCollectionPlaylistsIdRelationshipsItemsGet(
-            id = "me",
-            collectionView = CollectionViewUserCollectionPlaylistsIdRelationshipsItemsGet.FLAT,
-            sort = listOf(SortByLastModifiedDescending),
-            include = listOf("items"),
-        ).successBody("playlists")
+        val playlists = playlistPage(null)
+        cacheArtwork(daily.included)
+        cacheArtwork(discovery.included)
+        cacheArtwork(newReleases.included)
         val favorites = tracks(cursor = null).items.take(HomeTrackLimit)
 
         return HomeFeed(
@@ -198,24 +294,57 @@ class TidalCatalog(
                         newReleases.included.orEmpty(),
                     )
                 ).distinctBy { it.id },
-            playlists = TidalCatalogMapper.mapPlaylists(
-                playlists.data.orEmpty().map { it.id },
-                playlists.included.orEmpty(),
-            ),
+            playlists = playlists.items,
             recentTracks = RecentTracksStore.tracks().take(HomeTrackLimit),
             favoriteTracks = favorites,
         )
     }
 
-    override suspend fun playlistDetail(playlist: PlaylistSummary): PlaylistDetail {
-        val response = playlistsApi.playlistsIdRelationshipsItemsGet(
-            id = playlist.id,
-            sort = listOf("itemIndex"),
+    override suspend fun playlistDetail(playlist: PlaylistSummary): PlaylistDetail = PlaylistDetail(
+        playlist = playlist,
+        tracks = playlistTrackPage(playlist, null).items,
+    )
+
+    private suspend fun playlistPage(cursor: String?): Page<PlaylistSummary> {
+        val body = playlistCollectionApi.userCollectionPlaylistsIdRelationshipsItemsGet(
+            id = "me",
+            collectionView = CollectionViewUserCollectionPlaylistsIdRelationshipsItemsGet.FLAT,
+            pageCursor = cursor,
+            sort = listOf(SortByLastModifiedDescending),
+            include = listOf("items.coverArt"),
+        ).successBody("playlists")
+        return playlistPage(
+            body.data.orEmpty().map { it.id },
+            body.included.orEmpty(),
+            body.links.next,
         )
-        val body = response.successBody("playlist songs")
-        return PlaylistDetail(
-            playlist = playlist,
-            tracks = enrichedTracks(body.data.orEmpty().map { it.id }),
+    }
+
+    private fun playlistPage(
+        ids: List<String>,
+        included: List<IncludedInner>,
+        nextLink: String?,
+    ): Page<PlaylistSummary> {
+        cacheArtwork(included)
+        return Page(
+            items = TidalCatalogMapper.mapPlaylists(ids, included),
+            nextCursor = nextLink?.let(TidalCatalogMapper::extractCursor),
+        )
+    }
+
+    private suspend fun playlistTrackPage(
+        playlist: PlaylistSummary,
+        cursor: String?,
+    ): Page<TrackSummary> {
+        val body = playlistsApi.playlistsIdRelationshipsItemsGet(
+            id = playlist.id,
+            pageCursor = cursor,
+            sort = listOf("itemIndex"),
+        ).successBody("playlist songs")
+        cacheArtwork(body.included)
+        return Page(
+            items = enrichedTracks(body.data.orEmpty().map { it.id }),
+            nextCursor = body.links.next?.let(TidalCatalogMapper::extractCursor),
         )
     }
 
@@ -230,19 +359,18 @@ class TidalCatalog(
     private suspend fun enrichedTracks(ids: List<String>): List<TrackSummary> {
         if (ids.isEmpty()) return emptyList()
         val response = currentTracksApi.tracksGet(
-            include = listOf("artists", "albums"),
+            include = listOf("artists", "albums.coverArt"),
             filterId = ids,
         )
-        return TidalCatalogMapper.mapTrackResourcesJson(
-            ids,
-            response.successBody("song details"),
-        )
+        val body = response.successBody("song details")
+        cacheArtwork(body)
+        return TidalCatalogMapper.mapTrackResourcesJson(ids, body)
     }
 
     override suspend fun artistDetail(artist: ArtistSummary): ArtistDetail {
         val releasesResponse = artistApi.artistsIdRelationshipsAlbumsGet(
             id = artist.id,
-            include = listOf("albums"),
+            include = listOf("albums.coverArt"),
         )
         val tracksResponse = artistApi.artistsIdRelationshipsTracksGet(
             id = artist.id,
@@ -250,6 +378,7 @@ class TidalCatalog(
         )
         val releasesBody = releasesResponse.successBody("artist albums")
         val tracksBody = tracksResponse.successBody("artist songs")
+        cacheArtwork(releasesBody.included)
         val detail = TidalCatalogMapper.mapArtistDetail(artist, releasesBody, tracksBody)
         return detail.copy(tracks = enrichedTracks(tracksBody.data.orEmpty().map { it.id }))
     }
@@ -269,8 +398,9 @@ class TidalCatalog(
             val body = artistApi.artistsIdRelationshipsAlbumsGet(
                 id = artist.id,
                 pageCursor = nextCursor,
-                include = listOf("albums"),
+                include = listOf("albums.coverArt"),
             ).successBody("artist releases")
+            cacheArtwork(body.included)
             val page = TidalCatalogMapper.mapArtistReleases(artist, body)
             releases += page.items.filter { release ->
                 when (section) {
@@ -333,15 +463,32 @@ class TidalCatalog(
         SearchSection.Playlists -> playlists.size
     }
 
-    override suspend fun albumDetail(album: ReleaseSummary): AlbumDetail {
-        val response = albumApi.albumsIdRelationshipsItemsGet(
+    override suspend fun albumDetail(album: ReleaseSummary): AlbumDetail = AlbumDetail(
+        album = album,
+        tracks = albumTrackPage(album, null).items,
+    )
+
+    private suspend fun albumTrackPage(
+        album: ReleaseSummary,
+        cursor: String?,
+    ): Page<TrackSummary> {
+        val body = albumApi.albumsIdRelationshipsItemsGet(
             id = album.id,
+            pageCursor = cursor,
+        ).successBody("album songs")
+        cacheArtwork(body.included)
+        return Page(
+            items = enrichedTracks(body.data.orEmpty().map { it.id }),
+            nextCursor = body.links.next?.let(TidalCatalogMapper::extractCursor),
         )
-        val body = response.successBody("album songs")
-        return AlbumDetail(
-            album = album,
-            tracks = enrichedTracks(body.data.orEmpty().map { it.id }),
-        )
+    }
+
+    private fun cacheArtwork(included: List<IncludedInner>?) {
+        artworkCache.putAll(TidalCatalogMapper.mapArtwork(included))
+    }
+
+    private fun cacheArtwork(body: String) {
+        artworkCache.putAll(TidalCatalogMapper.mapArtworkJson(body))
     }
 
     private fun <T> retrofit2.Response<T>.successBody(label: String): T {
@@ -494,6 +641,115 @@ internal object TidalCatalogMapper {
         itemCount = playlist.attributes?.numberOfItems ?: 0,
     )
 
+    /**
+     * Extracts real cover-art URLs from typed JSON:API resources. Album and playlist
+     * resources point at an artwork resource through `coverArt`; tracks inherit the
+     * artwork of their first linked album. Missing artwork stays missing.
+     */
+    internal fun mapArtwork(
+        included: List<IncludedInner>?,
+    ): Map<CatalogArtworkKind, Map<String, String>> {
+        if (included.isNullOrEmpty()) return emptyMap()
+        val artworkUrls = included.filterIsInstance<ArtworksResourceObject>()
+            .mapNotNull { artwork -> artwork.bestImageUrl()?.let { artwork.id to it } }
+            .toMap()
+        if (artworkUrls.isEmpty()) return emptyMap()
+
+        val albumUrls = included.filterIsInstance<AlbumsResourceObject>().mapNotNull { album ->
+            album.relationships?.coverArt?.data
+                .orEmpty()
+                .firstNotNullOfOrNull { artworkUrls[it.id] }
+                ?.let { album.id to it }
+        }.toMap()
+        val playlistUrls = included.filterIsInstance<PlaylistsResourceObject>().mapNotNull { playlist ->
+            playlist.relationships?.coverArt?.data
+                .orEmpty()
+                .firstNotNullOfOrNull { artworkUrls[it.id] }
+                ?.let { playlist.id to it }
+        }.toMap()
+        val trackUrls = included.filterIsInstance<TracksResourceObject>().mapNotNull { track ->
+            track.relationships?.albums?.data
+                .orEmpty()
+                .firstNotNullOfOrNull { albumUrls[it.id] }
+                ?.let { track.id to it }
+        }.toMap()
+        return artworkMap(albumUrls, playlistUrls, trackUrls)
+    }
+
+    /**
+     * The raw-JSON counterpart used by search and track enrichment responses.
+     * Only hrefs present in `artworks` resources are cached; ids alone never yield a URL.
+     */
+    internal fun mapArtworkJson(body: String): Map<CatalogArtworkKind, Map<String, String>> {
+        val root = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            ?: return emptyMap()
+        val resources = root.resourcesAny("data") + root.resourcesAny("included")
+        val artworkUrls = resources
+            .filter { it.string("type") == "artworks" }
+            .mapNotNull { artwork ->
+                val attributes = artwork.attributes()
+                if (attributes.string("mediaType") != "IMAGE") return@mapNotNull null
+                val files = (attributes["files"] as? JsonArray) ?: return@mapNotNull null
+                val best = files
+                    .mapNotNull { it as? JsonObject }
+                    .filter { !it.string("href").isNullOrBlank() }
+                    .maxByOrNull { file ->
+                        val meta = file["meta"] as? JsonObject
+                        val width = meta?.int("width") ?: 0
+                        val height = meta?.int("height") ?: 0
+                        width.toLong() * height.toLong()
+                    } ?: return@mapNotNull null
+                artwork.id() to best.string("href").orEmpty()
+            }
+            .toMap()
+        if (artworkUrls.isEmpty()) return emptyMap()
+
+        val albumUrls = resources
+            .filter { it.string("type") == "albums" }
+            .mapNotNull { album ->
+                album.relationshipIds("coverArt")
+                    .firstNotNullOfOrNull(artworkUrls::get)
+                    ?.let { album.id() to it }
+            }
+            .toMap()
+        val playlistUrls = resources
+            .filter { it.string("type") == "playlists" }
+            .mapNotNull { playlist ->
+                playlist.relationshipIds("coverArt")
+                    .firstNotNullOfOrNull(artworkUrls::get)
+                    ?.let { playlist.id() to it }
+            }
+            .toMap()
+        val trackUrls = resources
+            .filter { it.string("type") == "tracks" }
+            .mapNotNull { track ->
+                track.relationshipIds("albums")
+                    .firstNotNullOfOrNull(albumUrls::get)
+                    ?.let { track.id() to it }
+            }
+            .toMap()
+        return artworkMap(albumUrls, playlistUrls, trackUrls)
+    }
+
+    private fun ArtworksResourceObject.bestImageUrl(): String? {
+        val attributes = attributes ?: return null
+        if (attributes.mediaType != ArtworksAttributes.MediaType.IMAGE) return null
+        return attributes.files
+            .filter { it.href.isNotBlank() }
+            .maxByOrNull { it.meta.width.toLong() * it.meta.height.toLong() }
+            ?.href
+    }
+
+    private fun artworkMap(
+        albums: Map<String, String>,
+        playlists: Map<String, String>,
+        tracks: Map<String, String>,
+    ): Map<CatalogArtworkKind, Map<String, String>> = buildMap<CatalogArtworkKind, Map<String, String>> {
+        if (albums.isNotEmpty()) put(CatalogArtworkKind.Album, albums)
+        if (playlists.isNotEmpty()) put(CatalogArtworkKind.Playlist, playlists)
+        if (tracks.isNotEmpty()) put(CatalogArtworkKind.Track, tracks)
+    }
+
     internal fun mapPlaylistDetail(
         playlist: PlaylistSummary,
         body: PlaylistsItemsMultiRelationshipDataDocument,
@@ -629,6 +885,13 @@ internal object TidalCatalogMapper {
 
     private fun JsonObject.resources(name: String): List<JsonObject> =
         (this[name] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+
+    private fun JsonObject.resourcesAny(name: String): List<JsonObject> =
+        when (val value = this[name]) {
+            is JsonArray -> value.mapNotNull { it as? JsonObject }
+            is JsonObject -> listOf(value)
+            else -> emptyList()
+        }
 
     private fun List<JsonObject>.resourcesOfType(type: String): List<JsonObject> =
         filter { it.string("type") == type }
@@ -801,6 +1064,9 @@ interface Catalog {
     suspend fun collection(cursor: String?): Page<ReleaseSummary>
     suspend fun artists(cursor: String?): Page<ArtistSummary> = error("Artists are not implemented")
     suspend fun tracks(cursor: String?): Page<TrackSummary> = error("Tracks are not implemented")
+    suspend fun playlists(cursor: String?): Page<PlaylistSummary> = error("Playlists are not implemented")
+    suspend fun mixes(group: CarMixGroup, cursor: String?): Page<PlaylistSummary> =
+        error("Mixes are not implemented")
     suspend fun home(): HomeFeed = error("Home is not implemented")
     suspend fun search(query: String): SearchResults = error("Search is not implemented")
     suspend fun searchPage(query: String, section: SearchSection, cursor: String?): SearchResults =
@@ -814,10 +1080,15 @@ interface Catalog {
     suspend fun artistTracks(artist: ArtistSummary, cursor: String?): Page<TrackSummary> =
         error("Artist tracks are not implemented")
     suspend fun albumDetail(album: ReleaseSummary): AlbumDetail = error("Album details are not implemented")
+    suspend fun albumTracks(album: ReleaseSummary, cursor: String?): Page<TrackSummary> =
+        error("Album tracks are not implemented")
     suspend fun playlistDetail(playlist: PlaylistSummary): PlaylistDetail =
         error("Playlist details are not implemented")
+    suspend fun playlistTracks(playlist: PlaylistSummary, cursor: String?): Page<TrackSummary> =
+        error("Playlist tracks are not implemented")
     suspend fun similarTracks(track: TrackSummary): List<TrackSummary> =
         error("Similar tracks are not implemented")
+    fun artworkUri(kind: CatalogArtworkKind, id: String): String? = null
 }
 
 class TidalCatalogException(

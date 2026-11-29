@@ -2,10 +2,27 @@ package com.loosewire.kelp.server
 
 import com.loosewire.kelp.protocol.ReleaseType
 import com.loosewire.kelp.protocol.SearchSection
+import com.tidal.sdk.tidalapi.generated.models.AlbumsRelationships
+import com.tidal.sdk.tidalapi.generated.models.AlbumsResourceObject
+import com.tidal.sdk.tidalapi.generated.models.ArtworkFile
+import com.tidal.sdk.tidalapi.generated.models.ArtworkFileMeta
+import com.tidal.sdk.tidalapi.generated.models.ArtworksAttributes
+import com.tidal.sdk.tidalapi.generated.models.ArtworksResourceObject
+import com.tidal.sdk.tidalapi.generated.models.IncludedInner
+import com.tidal.sdk.tidalapi.generated.models.Links
+import com.tidal.sdk.tidalapi.generated.models.MultiRelationshipDataDocument
+import com.tidal.sdk.tidalapi.generated.models.PlaylistsRelationships
+import com.tidal.sdk.tidalapi.generated.models.PlaylistsResourceObject
+import com.tidal.sdk.tidalapi.generated.models.ResourceIdentifier
+import com.tidal.sdk.tidalapi.generated.models.TracksAlbumsMultiRelationshipDataDocument
+import com.tidal.sdk.tidalapi.generated.models.TracksAlbumsResourceIdentifier
+import com.tidal.sdk.tidalapi.generated.models.TracksRelationships
+import com.tidal.sdk.tidalapi.generated.models.TracksResourceObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class TidalCatalogMapperTest {
     @Test
@@ -254,4 +271,210 @@ class TidalCatalogMapperTest {
         assertEquals("Everything is Music", tracks.first().title)
         assertEquals("Tubby Love", tracks.first().artistName)
     }
+
+    @Test
+    fun typedArtworkUsesLargestImageAndTrackInheritsItsAlbumCover() {
+        val album = albumResource("album-1", "art-album")
+        val playlist = playlistResource("playlist-1", "art-playlist")
+        val track = trackResource("track-1", "album-1")
+        val albumArt = imageArtwork(
+            "art-album",
+            "https://resources.tidal.com/images/album/320x320.jpg" to 320,
+            "https://resources.tidal.com/images/album/1280x1280.jpg" to 1280,
+            "https://resources.tidal.com/images/album/640x640.jpg" to 640,
+        )
+        val playlistArt = imageArtwork(
+            "art-playlist",
+            "https://resources.tidal.com/images/playlist/640x640.jpg" to 640,
+        )
+
+        val artwork = TidalCatalogMapper.mapArtwork(
+            listOf<IncludedInner>(album, playlist, track, albumArt, playlistArt),
+        )
+
+        assertEquals(
+            "https://resources.tidal.com/images/album/1280x1280.jpg",
+            artwork[CatalogArtworkKind.Album]?.get("album-1"),
+        )
+        assertEquals(
+            "https://resources.tidal.com/images/playlist/640x640.jpg",
+            artwork[CatalogArtworkKind.Playlist]?.get("playlist-1"),
+        )
+        assertEquals(
+            "https://resources.tidal.com/images/album/1280x1280.jpg",
+            artwork[CatalogArtworkKind.Track]?.get("track-1"),
+        )
+    }
+
+    @Test
+    fun rawArtworkKeepsProvidedHrefsAndDoesNotInventUrlsForUnresolvedTracks() {
+        val body = """
+            {
+              "data": [
+                {"id":"track-1","type":"tracks",
+                 "relationships":{"albums":{"data":[{"id":"album-1","type":"albums"}]}}},
+                {"id":"track-2","type":"tracks",
+                 "relationships":{"albums":{"data":[{"id":"album-missing","type":"albums"}]}}}
+              ],
+              "included": [
+                {"id":"album-1","type":"albums",
+                 "relationships":{"coverArt":{"data":[{"id":"art-1","type":"artworks"}]}}},
+                {"id":"art-1","type":"artworks","attributes":{"mediaType":"IMAGE","files":[
+                  {"href":"https://resources.tidal.com/images/raw/320x320.jpg","meta":{"width":320,"height":320}},
+                  {"href":"https://resources.tidal.com/images/raw/1280x1280.jpg","meta":{"width":1280,"height":1280}}
+                ]}}
+              ]
+            }
+        """.trimIndent()
+
+        val artwork = TidalCatalogMapper.mapArtworkJson(body)
+
+        assertEquals(
+            "https://resources.tidal.com/images/raw/1280x1280.jpg",
+            artwork[CatalogArtworkKind.Album]?.get("album-1"),
+        )
+        assertEquals(
+            "https://resources.tidal.com/images/raw/1280x1280.jpg",
+            artwork[CatalogArtworkKind.Track]?.get("track-1"),
+        )
+        assertNull(artwork[CatalogArtworkKind.Track]?.get("track-2"))
+    }
+
+    @Test
+    fun artworkIdsAloneAndNonImageArtworkAreNeverFabricatedIntoUrls() {
+        val linkedOnly = """
+            {
+              "data": [{"id":"album-1","type":"albums",
+                        "relationships":{"coverArt":{"data":[{"id":"art-1","type":"artworks"}]}}}],
+              "included": []
+            }
+        """.trimIndent()
+        assertEquals(emptyMap<CatalogArtworkKind, Map<String, String>>(), TidalCatalogMapper.mapArtworkJson(linkedOnly))
+
+        val videoArt = ArtworksResourceObject(
+            id = "art-video",
+            attributes = ArtworksAttributes(
+                files = listOf(
+                    ArtworkFile(
+                        href = "https://resources.tidal.com/videos/video.mp4",
+                        meta = ArtworkFileMeta(width = 1280, height = 720),
+                    ),
+                ),
+                mediaType = ArtworksAttributes.MediaType.VIDEO,
+            ),
+        )
+        val typed = TidalCatalogMapper.mapArtwork(
+            listOf<IncludedInner>(albumResource("album-1", "art-video"), videoArt),
+        )
+        assertEquals(emptyMap<CatalogArtworkKind, Map<String, String>>(), typed)
+    }
+
+    @Test
+    fun playlistMappingPreservesNativeCatalogOrder() {
+        val second = playlistResource("playlist-2", "art-2")
+        val first = playlistResource("playlist-1", "art-1")
+
+        val playlists = TidalCatalogMapper.mapPlaylists(
+            ids = listOf("playlist-2", "playlist-1"),
+            included = listOf(first, second),
+        )
+
+        assertEquals(listOf("playlist-2", "playlist-1"), playlists.map { it.id })
+    }
+
+    @Test
+    fun artworkCacheSeparatesKindsAndIgnoresBlankUrls() {
+        val cache = TidalArtworkCache()
+        cache.put(CatalogArtworkKind.Album, "shared", "https://resources.tidal.com/images/album.jpg")
+        cache.put(CatalogArtworkKind.Track, "shared", "https://resources.tidal.com/images/track.jpg")
+        cache.put(CatalogArtworkKind.Track, "blank", "   ")
+
+        assertEquals("https://resources.tidal.com/images/album.jpg", cache.get(CatalogArtworkKind.Album, "shared"))
+        assertEquals("https://resources.tidal.com/images/track.jpg", cache.get(CatalogArtworkKind.Track, "shared"))
+        assertNull(cache.get(CatalogArtworkKind.Track, "blank"))
+        assertNull(cache.get(CatalogArtworkKind.Playlist, "shared"))
+    }
+
+    @Test
+    fun artworkCacheAcceptsConcurrentWriters() {
+        val cache = TidalArtworkCache()
+        val writers = (0 until 4).map { writer ->
+            Thread {
+                repeat(100) { index ->
+                    cache.put(
+                        CatalogArtworkKind.Album,
+                        "album-$writer-$index",
+                        "https://resources.tidal.com/images/$writer/$index.jpg",
+                    )
+                }
+            }
+        }
+
+        writers.forEach(Thread::start)
+        writers.forEach(Thread::join)
+
+        writers.indices.forEach { writer ->
+            repeat(100) { index ->
+                assertNotNull(cache.get(CatalogArtworkKind.Album, "album-$writer-$index"))
+            }
+        }
+    }
+
+    @Test
+    fun mixGroupsExposeStableTitlesInProviderOrder() {
+        assertEquals(
+            listOf("Daily mixes", "Discovery mixes", "New-release mixes"),
+            CarMixGroup.values().map { it.title },
+        )
+        assertTrue(CarMixGroup.Daily.title.isNotBlank())
+    }
+
+    private fun imageArtwork(
+        id: String,
+        vararg files: Pair<String, Int>,
+    ): ArtworksResourceObject = ArtworksResourceObject(
+        id = id,
+        attributes = ArtworksAttributes(
+            files = files.map { (href, size) ->
+                ArtworkFile(
+                    href = href,
+                    meta = ArtworkFileMeta(width = size, height = size),
+                )
+            },
+            mediaType = ArtworksAttributes.MediaType.IMAGE,
+        ),
+    )
+
+    private fun albumResource(id: String, coverArtId: String): AlbumsResourceObject =
+        AlbumsResourceObject(
+            id = id,
+            relationships = AlbumsRelationships(
+                coverArt = relationship("albums/$id", coverArtId),
+            ),
+        )
+
+    private fun playlistResource(id: String, coverArtId: String): PlaylistsResourceObject =
+        PlaylistsResourceObject(
+            id = id,
+            relationships = PlaylistsRelationships(
+                coverArt = relationship("playlists/$id", coverArtId),
+            ),
+        )
+
+    private fun trackResource(id: String, albumId: String): TracksResourceObject =
+        TracksResourceObject(
+            id = id,
+            relationships = TracksRelationships(
+                albums = TracksAlbumsMultiRelationshipDataDocument(
+                    links = Links(self = "https://openapi.tidal.com/v2/tracks/$id/relationships/albums"),
+                    data = listOf(TracksAlbumsResourceIdentifier(id = albumId, type = "albums")),
+                ),
+            ),
+        )
+
+    private fun relationship(owner: String, artworkId: String): MultiRelationshipDataDocument =
+        MultiRelationshipDataDocument(
+            links = Links(self = "https://openapi.tidal.com/v2/$owner/relationships/coverArt"),
+            data = listOf(ResourceIdentifier(id = artworkId, type = "artworks")),
+        )
 }

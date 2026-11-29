@@ -78,6 +78,8 @@ internal class KelpPlayerController(context: Context) {
         private const val PLAYER_TIMEOUT_MS = 10_000L
         private val nextGeneration = AtomicLong()
         private val tracksLock = Any()
+        @Volatile
+        private var artworkForTrack: (TrackSummary) -> String? = { null }
 
         // The SDK retains these exact items for snapshots and resolver callbacks. Weak keys
         // retain metadata while any old snapshot is in flight, not for the process lifetime.
@@ -87,8 +89,10 @@ internal class KelpPlayerController(context: Context) {
         fun initialize(
             context: Context,
             continuousLoader: suspend (TrackSummary) -> List<TrackSummary>,
+            artworkLoader: (TrackSummary) -> String?,
         ) {
             val appContext = context.applicationContext
+            artworkForTrack = artworkLoader
             val streams = TidalStreamResolver {
                 checkNotNull(KelpRuntime.streamingAuth()) { "TIDAL playback session is unavailable" }
             }
@@ -148,6 +152,7 @@ internal class KelpPlayerController(context: Context) {
                             artist = track.artistName,
                             album = track.albumTitle,
                             durationMs = track.durationMs,
+                            artworkUri = artworkForTrack(track),
                         ),
                     ).also { tracksByItem[it] = track }
                 }

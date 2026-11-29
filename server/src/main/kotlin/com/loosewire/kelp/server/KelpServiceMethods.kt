@@ -2,8 +2,11 @@ package com.loosewire.kelp.server
 
 import android.content.ComponentName
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.emptyPreferences
 import com.loosewire.kelp.protocol.AlbumRequest
 import com.loosewire.kelp.protocol.ArtistRequest
+import com.loosewire.kelp.protocol.AuthState
 import com.loosewire.kelp.protocol.ArtistReleasesRequest
 import com.loosewire.kelp.protocol.ArtistTracksRequest
 import com.loosewire.kelp.protocol.CollectionRequest
@@ -16,11 +19,15 @@ import com.loosewire.kelp.protocol.ServerActivity
 import com.loosewire.kelp.protocol.KelpError
 import com.loosewire.kelp.protocol.KelpErrorCategory
 import com.loosewire.kelp.protocol.KelpRemoteMethod
+import com.thelightphone.sdk.SealedLightContext
+import com.thelightphone.sdk.audio.LightAudioQueueSessions
 import com.thelightphone.sdk.shared.LightResult
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerializationException
@@ -35,13 +42,43 @@ object KelpServiceMethods {
     private var catalog: Catalog? = null
     @Volatile
     private var playerController: KelpPlayerController? = null
+    private val continuousPlaybackKey = booleanPreferencesKey("playback_continuous")
+    private val carPreferences by lazy { SealedLightContext(applicationContext).dataStore }
+    private val carLibrary by lazy {
+        KelpCarLibrary(
+            currentCatalog = ::carCatalog,
+            startPlayback = { catalog, request ->
+                KelpPlayerController.requireBinderThread()
+                synchronized(playerLock) {
+                    if (carCatalog() !== catalog) {
+                        false
+                    } else {
+                        val controller = currentPlayer()
+                        if (controller == null) false else {
+                            controller.start(request)
+                            true
+                        }
+                    }
+                }
+            },
+            continuousPlayback = {
+                carPreferences.data.catch { error ->
+                    if (error is IOException) emit(emptyPreferences()) else throw error
+                }.first()[continuousPlaybackKey] ?: true
+            },
+        )
+    }
 
+    @Synchronized
     fun initialize(context: Context) {
+        if (::applicationContext.isInitialized) return
         applicationContext = context.applicationContext
         RecentTracksStore.initialize(applicationContext)
-        KelpPlayerController.initialize(applicationContext) { track ->
-            currentCatalog()?.similarTracks(track).orEmpty()
-        }
+        KelpPlayerController.initialize(
+            applicationContext,
+            continuousLoader = { track -> currentCatalog()?.similarTracks(track).orEmpty() },
+            artworkLoader = { track -> currentCatalog()?.artworkUri(CatalogArtworkKind.Track, track.id) },
+        )
         loginActivityComponent = ComponentName(
             context.applicationContext,
             LoginActivity::class.java,
@@ -53,6 +90,13 @@ object KelpServiceMethods {
             this.catalog = catalog
         }
     }
+
+    internal fun configureCarLibrary() {
+        LightAudioQueueSessions.configureLibrary(carLibrary)
+    }
+
+    private fun carCatalog(): Catalog? =
+        if (KelpRuntime.currentAuthSnapshot().state == AuthState.Authenticated) currentCatalog() else null
 
     fun dispatch(methodId: String, payload: String?): LightResult<String> = try {
         when (methodId) {
