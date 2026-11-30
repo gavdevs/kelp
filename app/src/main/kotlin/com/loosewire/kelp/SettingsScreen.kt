@@ -12,10 +12,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
+import com.loosewire.kelp.protocol.FeedbackPermissions
 import com.loosewire.kelp.protocol.KelpError
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
+import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightScrollView
@@ -28,6 +30,7 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +53,30 @@ class SettingsViewModel(
     val signingOut = _signingOut.asStateFlow()
     private val _signOutError = MutableStateFlow<KelpError?>(null)
     val signOutError = _signOutError.asStateFlow()
+    private val _feedbackPermissions = MutableStateFlow<FeedbackPermissions?>(null)
+    val feedbackPermissions = _feedbackPermissions.asStateFlow()
+    private val _feedbackPermissionsError = MutableStateFlow<KelpError?>(null)
+    val feedbackPermissionsError = _feedbackPermissionsError.asStateFlow()
+    private var permissionsJob: Job? = null
+
+    override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
+        super.onScreenShow(screen)
+        refreshFeedbackPermissions()
+    }
+
+    fun refreshFeedbackPermissions() {
+        if (_signedOut.value) return
+        permissionsJob?.cancel()
+        permissionsJob = viewModelScope.launch {
+            _feedbackPermissionsError.value = null
+            when (val result = kelpClient.authSnapshot()) {
+                is KelpClientResult.Success ->
+                    _feedbackPermissions.value = result.data.feedbackPermissions
+                is KelpClientResult.Failure ->
+                    _feedbackPermissionsError.value = result.error
+            }
+        }
+    }
 
     fun signOut() {
         if (_signedOut.value || _signingOut.value) return
@@ -58,7 +85,10 @@ class SettingsViewModel(
         viewModelScope.launch {
             try {
                 when (val result = kelpClient.logout()) {
-                    is KelpClientResult.Success -> _signedOut.value = true
+                    is KelpClientResult.Success -> {
+                        _signedOut.value = true
+                        _feedbackPermissions.value = result.data.feedbackPermissions
+                    }
                     is KelpClientResult.Failure -> _signOutError.value = result.error
                 }
             } finally {
@@ -91,6 +121,8 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
         val signedOut by viewModel.signedOut.collectAsState()
         val signingOut by viewModel.signingOut.collectAsState()
         val signOutError by viewModel.signOutError.collectAsState()
+        val feedbackPermissions by viewModel.feedbackPermissions.collectAsState()
+        val feedbackPermissionsError by viewModel.feedbackPermissionsError.collectAsState()
 
         LightTheme(colors = colors) {
             Column(
@@ -136,6 +168,43 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                         label = "Theme",
                         value = "Follow LightOS",
                     )
+
+                    if (!signedOut) {
+                        Spacer(modifier = Modifier.height(1f.gridUnitsAsDp()))
+                        SectionLabel("FEEDBACK")
+                        val permissions = feedbackPermissions
+                        when {
+                            permissions != null -> {
+                                ReadOnlySettingRow(
+                                    label = "Like",
+                                    value = feedbackPermissionValue(
+                                        allowed = permissions.canLike,
+                                        reason = permissions.likeReason,
+                                        allowedText = "Save songs to My Collection",
+                                        missingText = "TIDAL has not granted collection write access",
+                                    ),
+                                )
+                                ReadOnlySettingRow(
+                                    label = "Dislike",
+                                    value = feedbackPermissionValue(
+                                        allowed = permissions.canDislike,
+                                        reason = permissions.dislikeReason,
+                                        allowedText = "Hide songs from mixes and recommendations",
+                                        missingText = "TIDAL has not granted recommendation write access",
+                                    ),
+                                )
+                            }
+                            feedbackPermissionsError != null -> ReadOnlySettingRow(
+                                label = "Like and dislike",
+                                value = "Could not read TIDAL permissions · " +
+                                    feedbackPermissionsError!!.message,
+                            )
+                            else -> ReadOnlySettingRow(
+                                label = "Like and dislike",
+                                value = "Checking TIDAL permissions…",
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(1f.gridUnitsAsDp()))
                     SectionLabel("ACCOUNT")
@@ -195,6 +264,17 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                 lighten = true,
             )
         }
+    }
+
+    private fun feedbackPermissionValue(
+        allowed: Boolean,
+        reason: String?,
+        allowedText: String,
+        missingText: String,
+    ): String = if (allowed) {
+        "On · $allowedText"
+    } else {
+        "Unavailable · ${reason ?: missingText}"
     }
 
     @Composable

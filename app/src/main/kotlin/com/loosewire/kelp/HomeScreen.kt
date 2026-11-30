@@ -94,6 +94,7 @@ class HomeViewModel(
     val state = _state.asStateFlow()
     private var authJob: Job? = null
     private var catalogJob: Job? = null
+    private var seenFeedbackVersion = SavedSongsInvalidation.version.value
     private val playbackPreferences = preferences?.playback?.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -155,11 +156,20 @@ class HomeViewModel(
                 )
 
                 is KelpClientResult.Success -> {
-                    _state.value = _state.value.copy(
+                    val feedbackVersion = SavedSongsInvalidation.version.value
+                    var next = _state.value.copy(
                         snapshot = result.data,
                         authError = null,
                         authLoading = false,
                     )
+                    if (feedbackVersion != seenFeedbackVersion) {
+                        seenFeedbackVersion = feedbackVersion
+                        next = next.copy(
+                            songs = next.songs.copy(loaded = false),
+                            home = next.home.copy(loaded = false),
+                        )
+                    }
+                    _state.value = next
                     if (result.data.state == AuthState.Authenticated) loadSelectedTab()
                 }
             }

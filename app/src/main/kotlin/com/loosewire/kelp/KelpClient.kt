@@ -10,6 +10,8 @@ import com.loosewire.kelp.protocol.ArtistReleasesRequest
 import com.loosewire.kelp.protocol.ArtistSummary
 import com.loosewire.kelp.protocol.ArtistTracksRequest
 import com.loosewire.kelp.protocol.CollectionRequest
+import com.loosewire.kelp.protocol.Feedback
+import com.loosewire.kelp.protocol.FeedbackSnapshot
 import com.loosewire.kelp.protocol.HomeFeed
 import com.loosewire.kelp.protocol.Page
 import com.loosewire.kelp.protocol.PlaylistDetail
@@ -23,6 +25,7 @@ import com.loosewire.kelp.protocol.ReleaseSummary
 import com.loosewire.kelp.protocol.SearchRequest
 import com.loosewire.kelp.protocol.SearchPageRequest
 import com.loosewire.kelp.protocol.SearchResults
+import com.loosewire.kelp.protocol.SetTrackFeedbackRequest
 import com.loosewire.kelp.protocol.SearchSection
 import com.loosewire.kelp.protocol.ServerActivity
 import com.loosewire.kelp.protocol.TrackSummary
@@ -77,6 +80,12 @@ interface KelpClient {
         error("Playback is not implemented by this KelpClient")
     suspend fun seekPlayback(positionMs: Long): KelpClientResult<PlaybackSnapshot> =
         error("Playback is not implemented by this KelpClient")
+    suspend fun setTrackFeedback(
+        trackId: String,
+        feedback: Feedback,
+        on: Boolean,
+    ): KelpClientResult<FeedbackSnapshot> =
+        error("Track feedback is not implemented by this KelpClient")
 }
 
 sealed interface KelpClientResult<out T> {
@@ -158,6 +167,13 @@ object BinderTideClient : KelpClient {
             KelpRemoteMethod.ControlPlayback,
             PlayerCommandRequest(PlayerCommand.Seek, positionMs),
         )
+
+    override suspend fun setTrackFeedback(
+        trackId: String,
+        feedback: Feedback,
+        on: Boolean,
+    ): KelpClientResult<FeedbackSnapshot> =
+        call(KelpRemoteMethod.SetTrackFeedback, SetTrackFeedbackRequest(trackId, feedback, on))
 
     private suspend fun <TRequest, TResponse> call(
         method: LightRemoteMethod<TRequest, TResponse>,

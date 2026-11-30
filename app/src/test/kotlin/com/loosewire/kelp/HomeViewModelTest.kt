@@ -4,6 +4,10 @@ import com.loosewire.kelp.protocol.ArtistDetail
 import com.loosewire.kelp.protocol.ArtistSummary
 import com.loosewire.kelp.protocol.AuthSnapshot
 import com.loosewire.kelp.protocol.AuthState
+import com.loosewire.kelp.protocol.Feedback
+import com.loosewire.kelp.protocol.FeedbackPermissions
+import com.loosewire.kelp.protocol.FeedbackSnapshot
+import com.loosewire.kelp.protocol.PlaybackSnapshot
 import com.loosewire.kelp.protocol.Page
 import com.loosewire.kelp.protocol.HomeFeed
 import com.loosewire.kelp.protocol.PlaylistSummary
@@ -178,6 +182,80 @@ class HomeViewModelTest {
         assertFalse(viewModel.state.value.loadingMore)
     }
 
+    @Test
+    fun acceptedLikeAfterTrackTransitionRefreshesSongsAndHomeWithoutManualReload() = runTest(dispatcher) {
+        val oldTrack = track("old")
+        val newTrack = track("new")
+        val catalog = HomeFakeTideClient(
+            auth = AuthSnapshot(AuthState.Authenticated),
+            savedTracks = listOf(oldTrack),
+            homeFeed = HomeFeed(
+                mixes = emptyList(),
+                playlists = emptyList(),
+                favoriteTracks = listOf(oldTrack),
+            ),
+        )
+        val accepted = CompletableDeferred<KelpClientResult<FeedbackSnapshot>>()
+        var playback = PlaybackSnapshot(
+            current = newTrack,
+            liked = false,
+            disliked = false,
+            feedbackPermissions = FeedbackPermissions(canLike = true, canDislike = true),
+        )
+        val client = object : KelpClient by catalog {
+            override suspend fun playback(): KelpClientResult<PlaybackSnapshot> =
+                KelpClientResult.Success(playback)
+
+            override suspend fun setTrackFeedback(
+                trackId: String,
+                feedback: Feedback,
+                on: Boolean,
+            ): KelpClientResult<FeedbackSnapshot> = accepted.await()
+        }
+        val viewModel = HomeViewModel(client)
+        val player = PlayerViewModel(client)
+        viewModel.refreshAuth()
+        runCurrent()
+        viewModel.selectTab(KelpTab.Songs)
+        runCurrent()
+        assertEquals(listOf("old"), viewModel.state.value.songs.items.map { it.id })
+
+        player.refresh()
+        runCurrent()
+        player.setFeedback(Feedback.LIKE)
+        runCurrent()
+        playback = playback.copy(current = oldTrack)
+        player.refresh()
+        runCurrent()
+        catalog.savedTracks = listOf(newTrack)
+        catalog.homeFeed = HomeFeed(
+            mixes = emptyList(),
+            playlists = emptyList(),
+            favoriteTracks = listOf(newTrack),
+        )
+        accepted.complete(KelpClientResult.Success(FeedbackSnapshot(newTrack.id, true, false)))
+        runCurrent()
+
+        viewModel.refreshAuth()
+        runCurrent()
+        assertEquals(listOf("new"), viewModel.state.value.songs.items.map { it.id })
+
+        viewModel.selectTab(KelpTab.Home)
+        runCurrent()
+        assertEquals(
+            listOf("new"),
+            viewModel.state.value.home.items.single().favoriteTracks.map { it.id },
+        )
+    }
+
+    private fun track(id: String) = TrackSummary(
+        id = id,
+        title = "Track $id",
+        artistName = "Artist",
+        durationMs = 240_000,
+        explicit = false,
+    )
+
     private fun release(id: String) = ReleaseSummary(
         id = id,
         title = "Release $id",
@@ -191,8 +269,8 @@ private class HomeFakeTideClient(
     private val auth: AuthSnapshot,
     private val savedArtists: List<ArtistSummary> = emptyList(),
     private val savedAlbums: List<ReleaseSummary> = emptyList(),
-    private val savedTracks: List<TrackSummary> = emptyList(),
-    private val homeFeed: HomeFeed = HomeFeed(emptyList(), emptyList()),
+    var savedTracks: List<TrackSummary> = emptyList(),
+    var homeFeed: HomeFeed = HomeFeed(emptyList(), emptyList()),
     private val searchResult: SearchResults = SearchResults(emptyList(), emptyList(), emptyList()),
 ) : KelpClient {
     var artistCalls = 0

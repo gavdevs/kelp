@@ -2,6 +2,7 @@ package com.loosewire.kelp
 
 import com.loosewire.kelp.protocol.AuthSnapshot
 import com.loosewire.kelp.protocol.AuthState
+import com.loosewire.kelp.protocol.FeedbackPermissions
 import com.loosewire.kelp.protocol.KelpError
 import com.loosewire.kelp.protocol.KelpErrorCategory
 import com.loosewire.kelp.protocol.Page
@@ -77,6 +78,40 @@ class SettingsViewModelTest {
         viewModel.signOut()
         runCurrent()
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun feedbackPermissionsExposeMissingScopeReasonsFromAuthSnapshot() = runTest(dispatcher) {
+        val permissions = FeedbackPermissions(
+            canLike = false,
+            canDislike = true,
+            likeReason = "TIDAL has not granted collection write access",
+        )
+        val client = object : KelpClient {
+            override suspend fun authSnapshot(): KelpClientResult<AuthSnapshot> =
+                KelpClientResult.Success(
+                    AuthSnapshot(
+                        state = AuthState.Authenticated,
+                        feedbackPermissions = permissions,
+                    ),
+                )
+
+            override suspend fun loginActivity(): KelpClientResult<ServerActivity> = error("Not used")
+            override suspend fun collection(cursor: String?): KelpClientResult<Page<ReleaseSummary>> = error("Not used")
+        }
+        val viewModel = SettingsViewModel(UnusedSettingsPreferences, client)
+
+        viewModel.refreshFeedbackPermissions()
+        runCurrent()
+
+        assertEquals(permissions, viewModel.feedbackPermissions.value)
+        assertFalse(viewModel.feedbackPermissions.value!!.canLike)
+        assertTrue(viewModel.feedbackPermissions.value!!.canDislike)
+        assertEquals(
+            "TIDAL has not granted collection write access",
+            viewModel.feedbackPermissions.value!!.likeReason,
+        )
+        assertNull(viewModel.feedbackPermissionsError.value)
     }
 }
 
