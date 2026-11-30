@@ -8,7 +8,7 @@ Light Phone III TIDAL client built on the `gavdevs/light-sdk` fork (composite bu
 | --- | --- | --- | --- |
 | `:app` | Light SDK tool module | Light UI screens, `KelpClient` binder RPC client | `app/src/main/kotlin/com/loosewire/kelp/*.kt`, `app/lighttool.toml` |
 | `:protocol` | Pure Kotlin/JVM | Serializable RPC contracts + domain models (`KelpRemoteMethod`, `AuthSnapshot`, `TrackSummary`, `PlaybackSnapshot`) | `protocol/src/main/kotlin/com/loosewire/kelp/protocol/` |
-| `:server` | Unrestricted Android library, merged runtime-only into the APK | Everything TIDAL: catalog API, auth sessions, playback, RPC dispatch | `server/src/main/kotlin/com/loosewire/kelp/server/` |
+| `:server` | Unrestricted Android library, merged runtime-only into the APK | Everything TIDAL: catalog API, auth sessions, playback, RPC dispatch, and the car library provider (`KelpCarLibrary`, `CarMediaId`) | `server/src/main/kotlin/com/loosewire/kelp/server/` |
 
 Distribution lane: **sideload-only, experimental/local.** Not eligible for Light's hosted builder (it ignores sibling modules and doesn't allowlist the TIDAL SDK). Never describe an APK as builder/distribution compatible — the hosted-builder compat story is documented in README "Light SDK status".
 
@@ -21,7 +21,7 @@ Distribution lane: **sideload-only, experimental/local.** Not eligible for Light
 - **Playback threading**: the SDK queue is main-thread confined. TIDAL resolver callbacks use IO. Synchronous playback RPCs must stay off Main. Never hold `catalogLock` while waiting for the SDK. Playback commands and sign-out serialize under `playerLock`.
 - **The SDK owns Media3 versions and decoder dependencies**, including DASH. The old app/server 1.5.0 pins are removed. Both Kelp modules exclude desktop Tink from their SDK-client dependency because authentication requires `tink-android`.
 - **Only implemented settings**: continuous playback is applied at queue start. Quality selection, normalization, explicit filtering, and offline playback are not implemented; do not reintroduce preference-only controls.
-- **`lighttool.toml` is the identity source** (app id, version, capabilities, `serverPackage = "com.loosewire.kelp"`). Do not hand-write what the plugin generates.
+- **`lighttool.toml` is the identity source** (app id, version, capabilities, `serverPackage = "com.loosewire.kelp"`). Do not hand-write what the plugin generates. Kelp declares `capabilities = ["detached-audio", "car-media"]`; `car-media` is what exports the audio service and adds the Android Auto descriptor, and it can only come from the plugin — the generated app manifest is the highest-priority manifest, so no library manifest (`:server`) can set `exported` or add the browse action.
 - **Secrets**: `local.properties` holds the developer-app client id and is git-ignored. Never embed it. The first-party client id in `TidalStreamingAuth` is intentionally embedded (public, shared with orpheusdl/phono; rotation procedure in `docs/TIDAL_ARCHITECTURE.md` and README).
 
 ## Building & verifying

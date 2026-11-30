@@ -72,9 +72,8 @@ manifest is the highest-priority manifest and `tools:replace` cannot override it
       folder listing, and playback from a browsed album; the "library is not shared" line is absent.
 - [ ] 6.3 Device: existing screen-off transition bar passes, including a queue started from the car.
 - [ ] 6.4 Car session (human): browse, play, wheel transport.
-- [ ] 6.5 Docs: README car section (Gearslip setup, exported-service note),
-      `docs/TIDAL_ARCHITECTURE.md` (library surface + single-session rule), `AGENTS.md` module map if new
-      classes warrant it.
+- [x] 6.5 Docs: README car section, `docs/TIDAL_ARCHITECTURE.md` (car library surface + single-session
+      rule), `AGENTS.md` module map and the `car-media` capability note.
 
 ## 7. Follow-ups (not this change)
 
