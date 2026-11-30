@@ -99,3 +99,16 @@ Screenshot inspection (`/tmp/kelp-feedback-home.png`, 1080×1240) showed: “Add
 - Release/minification/signing and publication: explicitly excluded from this task.
 
 The unrelated car and future-release tasks remain unchecked.
+
+
+## Reviewer addendum (2026-11-29)
+
+- Independent gate run (not the implementer's): `./gradlew -Pkelp.sdkPath=… :protocol:test
+  :server:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --rerun-tasks` → BUILD SUCCESSFUL,
+  143 tasks executed. Test reports: protocol 14, server 62, app 27 — **103 tests, 0 failures**.
+- Icon decision reviewed and corrected: the SDK set has no heart or thumb glyph. Like keeps
+  `STAR`/`STAR_OUTLINE`; dislike now uses `DENY` in both states instead of `MUTE` (mute means silence, not
+  "block this"), with state carried by the label and by ink weight — a decided state gets full ink, undecided
+  0.7, unknown 0.6, matching LightOS's selected/inactive convention.
+- The size of the change is 28 files; `app/lighttool.toml` is untouched (no car capability on this branch),
+  so a normal release built from this branch cannot ship the car surface.
