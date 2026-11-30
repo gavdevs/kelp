@@ -1,5 +1,10 @@
 # Design — add-track-feedback
 
+> **Scope note.** This change is the phone feature. The car surface (SDK feedback commands, command naming,
+> Gearslip icons, write-trust rules) moved to `add-car-feedback-controls`, which ships with the car
+> pre-release. The car sections still in this file are kept only as the original rationale; the authoritative
+> version lives in that change.
+
 ## Semantics
 
 | Action | TIDAL operation | Scope | Effect the listener sees |

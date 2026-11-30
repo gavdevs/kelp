@@ -1,15 +1,19 @@
-# Tasks — add-track-feedback (M2)
+# Tasks — add-track-feedback (phone, normal release)
 
-Prerequisite: `add-car-library` accepted (the car surface reuses its session), and the TIDAL scope probe
-in `design.md` answered. Gates at every commit: `:protocol:test`, `:app:testDebugUnitTest`,
-`:server:testDebugUnitTest`, `:app:assembleDebug`, `scripts/build-release.sh` for `server/` changes.
+Gates at every commit: `:protocol:test`, `:server:testDebugUnitTest`, `:app:testDebugUnitTest`,
+`:app:assembleDebug`. Kelp gates run on Java 21 (generated TIDAL models are Java 21 bytecode) with
+`-Pkelp.sdkPath=…` only while the SDK side of the car work is still on its branch; once this branch is off
+`main`, the default `../light-sdk` applies.
+
+No TIDAL credentials are needed for debug builds or tests. The release path needs them and is a separate
+step.
 
 ## 1. Scope probe (do first, record in evidence.md)
 
 - [ ] 1.1 `GET /v2/userRecommendationBlocks/me/relationships/tracks` with the developer-app token and with
       the first-party streaming token; record which answers.
-- [ ] 1.2 Confirm the developer portal offers `collection.write` and `w_usr`; record the answer and, if
-      refused, which half of the feature ships disabled.
+- [ ] 1.2 Confirm the developer portal offers `collection.write` and `w_usr` (+ `recommendations.read`);
+      record the answer, and which half ships disabled if one is refused.
 
 ## 2. Kelp — contracts
 
@@ -28,37 +32,28 @@ in `design.md` answered. Gates at every commit: `:protocol:test`, `:app:testDebu
       by `filter[self][matchesQuery]`; cleared on sign-out.
 - [ ] 3.5 Tests: each endpoint's request shape; each error class; rollback; independent states.
 
-## 4. SDK — feedback commands
+## 4. Kelp — phone surface
 
-- [ ] 4.1 `setFeedbackCommands(...)` + `configureFeedbackHandler(...)`; advertise per controller in
-      `onConnect`; deliver presses via `onCustomCommand`.
-- [ ] 4.2 Publish the `LIKE`/`UNLIKE` and `DISLIKE`/`UNDISLIKE` pairing from current track state.
-- [ ] 4.3 Trust rules from `design.md` (allowlist, else foreground, never while signed out).
-- [ ] 4.4 Tests: advertisement changes with state; a press reaches the handler once; refused when signed
-      out.
+- [ ] 4.1 Player surface: Like and Dislike controls with pending, failed, unknown and limit states, SDK
+      icons only.
+- [ ] 4.2 Saved songs list reflects a like without a manual refresh.
+- [ ] 4.3 Controls disabled with the reason in settings when the app holds no write scope.
 
-## 5. Kelp — surfaces
+## 5. Verification
 
-- [ ] 5.1 Now Playing: Like and Dislike controls with pending, failed, unknown and limit states.
-- [ ] 5.2 Car: republish commands after each successful write; verify a like survives a track change.
-- [ ] 5.3 Saved songs list reflects a like without a manual refresh.
+- [ ] 5.1 JVM suite green.
+- [ ] 5.2 Device: like, unlike, dislike, undo, and the block-limit message on a real account.
+- [ ] 5.3 TIDAL truth check: track appears in My Collection after a like; leaves a mix after a dislike.
+- [ ] 5.4 Docs: `docs/TIDAL_ARCHITECTURE.md` gains the two endpoints and scopes; `docs/PRODUCT.md` gains the
+      feedback rules; README notes the one-time re-consent.
 
-## 6. Gearslip — icons (local fork)
+## 6. Release (separate step)
 
-- [ ] 6.1 `car/PlayerParts.kt`: map icon-less custom actions by keyword to heart / heart-outline /
-      thumb-down; keep the text fallback for anything unknown.
-- [ ] 6.2 Build and run on the LP3; confirm the like button lights and the dislike button is a glyph.
+- [ ] 6.1 Bump `versionName`/`versionCode` in `app/lighttool.toml`; tag must match `versionName`.
+- [ ] 6.2 Build the signed release locally with the TIDAL catalog configuration set.
+- [ ] 6.3 Publish as a **normal** release (not a pre-release), and confirm Obtainium sees it.
 
-## 7. Verification
+## 7. Follow-ups (not this change)
 
-- [ ] 7.1 JVM suite green.
-- [ ] 7.2 Instrumented: LIKE advertised, press → like, then UNLIKE advertised.
-- [ ] 7.3 TIDAL truth check: track appears in My Collection after like; leaves a mix after dislike.
-- [ ] 7.4 Car drive test (human): like, dislike, undo.
-- [ ] 7.5 Docs: `docs/TIDAL_ARCHITECTURE.md` gains the two endpoints and scopes; `docs/PRODUCT.md` gains
-      the feedback rules; README notes the re-consent requirement.
-
-## 8. Follow-ups (not this change)
-
-- [ ] 8.1 Offer the Gearslip icon mapping upstream.
-- [ ] 8.2 Artist-level blocks, if the track-level signal proves useful.
+- [ ] 7.1 Car custom actions — `add-car-feedback-controls`.
+- [ ] 7.2 Artist-level blocks, if the track-level signal proves useful.
