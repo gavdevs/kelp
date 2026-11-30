@@ -17,34 +17,34 @@ step.
 
 ## 2. Kelp — contracts
 
-- [ ] 2.1 `:protocol`: `SetTrackFeedback(trackId, feedback, on)` + `FeedbackSnapshot`; liked/disliked in
+- [x] 2.1 `:protocol`: `SetTrackFeedback(trackId, feedback, on)` + `FeedbackSnapshot`; liked/disliked in
       `PlaybackSnapshot`.
-- [ ] 2.2 `KelpClient` method + `KelpServiceMethods` dispatch.
-- [ ] 2.3 `:protocol` tests for serialization and for `null` (unknown) state.
+- [x] 2.2 `KelpClient` method + `KelpServiceMethods` dispatch.
+- [x] 2.3 `:protocol` tests for serialization and for `null` (unknown) state.
 
 ## 3. Kelp — TIDAL writes and reads
 
-- [ ] 3.1 Collection like/unlike against `/v2/userCollectionTracks/me/relationships/items`.
-- [ ] 3.2 Recommendation block/unblock against `/v2/userRecommendationBlocks/me/relationships/tracks`.
-- [ ] 3.3 Error mapping: 401 re-auth prompt, 403 "not permitted" (no retry), 429 one backoff retry,
+- [x] 3.1 Collection like/unlike against `/v2/userCollectionTracks/me/relationships/items`.
+- [x] 3.2 Recommendation block/unblock against `/v2/userRecommendationBlocks/me/relationships/tracks`.
+- [x] 3.3 Error mapping: 401 re-auth prompt, 403 "not permitted" (no retry), 429 one backoff retry,
       409 limit message, 5xx retriable message.
-- [ ] 3.4 `LikedTracks` and `BlockedTracks` caches with optimistic update and rollback; cold-miss lookup
+- [x] 3.4 `LikedTracks` and `BlockedTracks` caches with optimistic update and rollback; cold-miss lookup
       by `filter[self][matchesQuery]`; cleared on sign-out.
-- [ ] 3.5 Tests: each endpoint's request shape; each error class; rollback; independent states.
+- [x] 3.5 Tests: each endpoint's request shape; each error class; rollback; independent states.
 
 ## 4. Kelp — phone surface
 
-- [ ] 4.1 Player surface: Like and Dislike controls with pending, failed, unknown and limit states, SDK
+- [x] 4.1 Player surface: Like and Dislike controls with pending, failed, unknown and limit states, SDK
       icons only.
-- [ ] 4.2 Saved songs list reflects a like without a manual refresh.
-- [ ] 4.3 Controls disabled with the reason in settings when the app holds no write scope.
+- [x] 4.2 Saved songs list reflects a like without a manual refresh.
+- [x] 4.3 Controls disabled with the reason in settings when the app holds no write scope.
 
 ## 5. Verification
 
-- [ ] 5.1 JVM suite green.
+- [x] 5.1 JVM suite green.
 - [ ] 5.2 Device: like, unlike, dislike, undo, and the block-limit message on a real account.
 - [ ] 5.3 TIDAL truth check: track appears in My Collection after a like; leaves a mix after a dislike.
-- [ ] 5.4 Docs: `docs/TIDAL_ARCHITECTURE.md` gains the two endpoints and scopes; `docs/PRODUCT.md` gains the
+- [x] 5.4 Docs: `docs/TIDAL_ARCHITECTURE.md` gains the two endpoints and scopes; `docs/PRODUCT.md` gains the
       feedback rules; README notes the one-time re-consent.
 
 ## 6. Release (separate step)
