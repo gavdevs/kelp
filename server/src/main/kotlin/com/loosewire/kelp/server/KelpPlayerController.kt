@@ -34,6 +34,11 @@ internal class KelpPlayerController(context: Context) {
 
     fun snapshot(): PlaybackSnapshot = LightAudioQueueSessions.state.value.toPlaybackSnapshot()
 
+    fun currentTrack(): TrackSummary? {
+        val state = LightAudioQueueSessions.state.value
+        return state.items.getOrNull(state.currentIndex)?.let(::trackFor)
+    }
+
     fun start(request: StartPlaybackRequest): PlaybackSnapshot {
         require(request.tracks.isNotEmpty()) { "Playback needs at least one song" }
         require(request.startIndex in request.tracks.indices) { "Invalid starting song" }
@@ -137,7 +142,11 @@ internal class KelpPlayerController(context: Context) {
         }
 
         fun requireBinderThread() {
-            check(Looper.myLooper() != Looper.getMainLooper()) {
+            // Unit tests run without an Android Looper; only reject a real main thread.
+            val onMainThread = runCatching {
+                Looper.myLooper() == Looper.getMainLooper()
+            }.getOrDefault(false)
+            check(!onMainThread) {
                 "Synchronous playback RPCs must run off the main thread"
             }
         }
@@ -167,8 +176,11 @@ internal class KelpPlayerController(context: Context) {
             // returning the last playing snapshot after a resolver or service failure.
             check(error == null) { "SDK audio playback failed: ${error?.diagnostic}" }
             val tracks = items.map(::trackFor)
+            val current = tracks.getOrNull(currentIndex)
+            current?.let(TrackFeedback::rememberTrack)
+            val feedback = TrackFeedback.stateFor(current?.id)
             return PlaybackSnapshot(
-                current = tracks.getOrNull(currentIndex),
+                current = current,
                 sourceName = sourceName,
                 queue = tracks,
                 currentIndex = currentIndex,
@@ -181,6 +193,9 @@ internal class KelpPlayerController(context: Context) {
                     LightAudioRepeatMode.All -> RepeatMode.All
                     LightAudioRepeatMode.One -> RepeatMode.One
                 },
+                liked = feedback.liked,
+                disliked = feedback.disliked,
+                feedbackPermissions = FeedbackAccess.permissions(),
             )
         }
     }

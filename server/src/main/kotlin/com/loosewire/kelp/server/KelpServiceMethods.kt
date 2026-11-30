@@ -10,12 +10,16 @@ import com.loosewire.kelp.protocol.AuthState
 import com.loosewire.kelp.protocol.ArtistReleasesRequest
 import com.loosewire.kelp.protocol.ArtistTracksRequest
 import com.loosewire.kelp.protocol.CollectionRequest
+import com.loosewire.kelp.protocol.Feedback
 import com.loosewire.kelp.protocol.PlaylistRequest
+import com.loosewire.kelp.protocol.PlayerCommand
 import com.loosewire.kelp.protocol.PlayerCommandRequest
+import com.loosewire.kelp.protocol.SetTrackFeedbackRequest
 import com.loosewire.kelp.protocol.StartPlaybackRequest
 import com.loosewire.kelp.protocol.SearchRequest
 import com.loosewire.kelp.protocol.SearchPageRequest
 import com.loosewire.kelp.protocol.ServerActivity
+import com.loosewire.kelp.protocol.TrackSummary
 import com.loosewire.kelp.protocol.KelpError
 import com.loosewire.kelp.protocol.KelpErrorCategory
 import com.loosewire.kelp.protocol.KelpRemoteMethod
@@ -25,6 +29,7 @@ import com.thelightphone.sdk.shared.LightResult
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -97,6 +102,10 @@ object KelpServiceMethods {
 
     private fun carCatalog(): Catalog? =
         if (KelpRuntime.currentAuthSnapshot().state == AuthState.Authenticated) currentCatalog() else null
+
+    internal fun invalidateCatalog() {
+        synchronized(catalogLock) { catalog = null }
+    }
 
     fun dispatch(methodId: String, payload: String?): LightResult<String> = try {
         when (methodId) {
@@ -205,11 +214,7 @@ object KelpServiceMethods {
                 handlePlaylistDetail(request)
             }
 
-            KelpRemoteMethod.GetPlayback.id -> withPlayer { controller ->
-                LightResult.Success(
-                    KelpRemoteMethod.GetPlayback.encodeResponse(controller.snapshot()),
-                )
-            }
+            KelpRemoteMethod.GetPlayback.id -> handleGetPlayback()
 
             KelpRemoteMethod.StartPlayback.id -> {
                 val request = KelpRemoteMethod.StartPlayback.decodeRequest(payload ?: "{}")
@@ -221,6 +226,11 @@ object KelpServiceMethods {
                 handlePlayerCommand(request)
             }
 
+            KelpRemoteMethod.SetTrackFeedback.id -> {
+                val request = KelpRemoteMethod.SetTrackFeedback.decodeRequest(payload ?: "{}")
+                handleSetTrackFeedback(request)
+            }
+
             else -> failure(
                 KelpErrorCategory.Protocol,
                 "Kelp does not support this server request.",
@@ -229,7 +239,7 @@ object KelpServiceMethods {
         }
     } catch (error: SerializationException) {
         logger.warning(
-            "Invalid Kelp RPC payload for method $methodId: ${error.message ?: error.javaClass.simpleName}",
+            "Invalid Kelp RPC payload for method $methodId: ${error.javaClass.simpleName}",
         )
         failure(
             KelpErrorCategory.Protocol,
@@ -291,6 +301,45 @@ object KelpServiceMethods {
             }
         }
 
+    /**
+     * Playback polling also answers "is this track liked or blocked?". The
+     * targeted reads are awaited (not cache-only) and bounded by the catalog
+     * timeout; the player lock is not held while they run.
+     */
+    private fun handleGetPlayback(): LightResult<String> {
+        KelpPlayerController.requireBinderThread()
+        val track = synchronized(playerLock) { currentPlayer()?.currentTrack() }
+        if (track != null && FeedbackAccess.isSignedIn()) {
+            hydrateFeedback(track)
+        }
+        return synchronized(playerLock) {
+            val controller = currentPlayer() ?: return failure(
+                KelpErrorCategory.Unavailable,
+                "The TIDAL player is not available yet.",
+            )
+            LightResult.Success(
+                KelpRemoteMethod.GetPlayback.encodeResponse(controller.snapshot()),
+            )
+        }
+    }
+
+    private fun hydrateFeedback(track: TrackSummary) {
+        val cat = currentCatalog() ?: return
+        try {
+            runBlocking {
+                withTimeout(collectionTimeoutMillis) {
+                    cat.hydrateFeedback(track)
+                }
+            }
+        } catch (_: TimeoutCancellationException) {
+            // Polling still returns the confirmed cache; another poll can retry.
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Feedback enrichment is best effort and never fails playback polling.
+        }
+    }
+
     private fun handlePlayerCommand(request: PlayerCommandRequest): LightResult<String> =
         withPlayer { controller ->
             val snapshot = runBlocking {
@@ -300,6 +349,55 @@ object KelpServiceMethods {
             }
             LightResult.Success(KelpRemoteMethod.ControlPlayback.encodeResponse(snapshot))
         }
+
+    /**
+     * Feedback writes share the sign-out lock, so a late write cannot repopulate
+     * state after the credentials have been cleared.
+     */
+    private fun handleSetTrackFeedback(request: SetTrackFeedbackRequest): LightResult<String> {
+        KelpPlayerController.requireBinderThread()
+        return synchronized(playerLock) {
+            val controller = currentPlayer()
+            controller?.let { player ->
+                runCatching { player.currentTrack() }.getOrNull()
+                    ?.let(TrackFeedback::rememberTrack)
+            }
+            val result = handleCatalog(
+                operation = { it.setTrackFeedback(request.trackId, request.feedback, request.on) },
+                encode = KelpRemoteMethod.SetTrackFeedback::encodeResponse,
+            )
+            val currentTrackId = runCatching { controller?.currentTrack()?.id }.getOrNull()
+            if (result is LightResult.Success && controller != null &&
+                shouldAdvanceAfterDislike(
+                    feedback = request.feedback,
+                    on = request.on,
+                    requestedTrackId = request.trackId,
+                    currentTrackId = currentTrackId,
+                )
+            ) {
+                // A block was saved; skipping is best effort and must not turn a
+                // successful TIDAL write into a failed feedback response.
+                val activeController = controller
+                runCatching {
+                    runBlocking {
+                        withTimeout(collectionTimeoutMillis) {
+                            activeController.control(PlayerCommand.Next, positionMs = null)
+                        }
+                    }
+                }
+            }
+            result
+        }
+    }
+
+    internal fun shouldAdvanceAfterDislike(
+        feedback: Feedback,
+        on: Boolean,
+        requestedTrackId: String,
+        currentTrackId: String?,
+    ): Boolean = feedback == Feedback.DISLIKE &&
+        on &&
+        requestedTrackId == currentTrackId
 
     private fun withPlayer(
         block: (KelpPlayerController) -> LightResult<String>,
@@ -342,10 +440,16 @@ object KelpServiceMethods {
             logger.log(Level.WARNING, "TIDAL catalog request timed out")
             failure(KelpErrorCategory.Timeout, "Loading from TIDAL timed out. Please retry.")
         } catch (error: TidalCatalogException) {
+            if (error.category == KelpErrorCategory.Authentication) {
+                KelpRuntime.authenticationFailed()
+            }
             logger.warning(
                 "TIDAL catalog request failed: category=${error.category}, status=${error.statusCode ?: "none"}",
             )
-            val lightCode = if (error.category == KelpErrorCategory.Authentication) {
+            val lightCode = if (
+                error.category == KelpErrorCategory.Authentication ||
+                error.category == KelpErrorCategory.Permission
+            ) {
                 LightResult.ErrorCode.NoPermission
             } else {
                 LightResult.ErrorCode.Unknown
@@ -353,7 +457,7 @@ object KelpServiceMethods {
             failure(error.category, error.safeMessage, lightCode)
         } catch (error: SerializationException) {
             logger.warning(
-                "TIDAL catalog response could not be decoded: ${error.message ?: error.javaClass.simpleName}",
+                "TIDAL catalog response could not be decoded: ${error.javaClass.simpleName}",
             )
             failure(
                 KelpErrorCategory.Protocol,

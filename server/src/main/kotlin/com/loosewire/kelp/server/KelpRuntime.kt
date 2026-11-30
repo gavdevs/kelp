@@ -5,13 +5,16 @@ import android.net.Uri
 import android.webkit.CookieManager
 import com.loosewire.kelp.protocol.AuthSnapshot
 import com.loosewire.kelp.protocol.AuthState
+import com.loosewire.kelp.protocol.FeedbackPermissions
 import com.tidal.sdk.auth.TidalAuth
 import com.tidal.sdk.auth.model.AuthConfig
 import com.tidal.sdk.auth.model.AuthResult
 import com.tidal.sdk.auth.model.LoginConfig
 import com.tidal.sdk.auth.model.QueryParameter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 object KelpRuntime {
     private val snapshotLock = Any()
@@ -47,13 +50,9 @@ object KelpRuntime {
             )
         }.onSuccess { instance ->
             tidalAuth = instance
-            update(
-                if (instance.credentialsProvider.isUserLoggedIn()) {
-                    AuthState.Authenticated
-                } else {
-                    AuthState.Unauthenticated
-                },
-            )
+            val loggedIn = instance.credentialsProvider.isUserLoggedIn()
+            if (loggedIn) FeedbackAccess.onSignedIn() else FeedbackAccess.onSignedOut()
+            update(if (loggedIn) AuthState.Authenticated else AuthState.Unauthenticated)
         }.onFailure { error ->
             updateError(error.userMessage("Could not initialize TIDAL"))
         }
@@ -65,18 +64,42 @@ object KelpRuntime {
      * interrupted, drop back to Unauthenticated so the SIGN IN row reappears;
      * the chained login then skips straight to the playback step.
      */
-    fun currentAuthSnapshot(): AuthSnapshot = synchronized(snapshotLock) {
-        if (authSnapshot.state == AuthState.Authenticated &&
-            streamingAuthInstance?.isAuthorized() != true
-        ) {
-            return@synchronized authSnapshot.copy(state = AuthState.Unauthenticated)
+    fun currentAuthSnapshot(): AuthSnapshot {
+        val snapshot = synchronized(snapshotLock) {
+            if (authSnapshot.state == AuthState.Authenticated &&
+                streamingAuthInstance?.isAuthorized() != true
+            ) {
+                authSnapshot.copy(state = AuthState.Unauthenticated)
+            } else {
+                authSnapshot
+            }
         }
-        authSnapshot
+        val permissions = if (snapshot.state == AuthState.Authenticated) {
+            val provider = tidalAuth?.credentialsProvider
+            if (provider == null) {
+                FeedbackPermissions()
+            } else {
+                // Credentials expose granted scopes without exposing the token itself.
+                // A short timeout keeps the binder responsive if the token store stalls.
+                runBlocking {
+                    withTimeoutOrNull(FeedbackPermissionLoadTimeoutMillis) {
+                        FeedbackAccess.loadGranted(provider)
+                    }
+                }
+                FeedbackAccess.permissions()
+            }
+        } else {
+            FeedbackPermissions()
+        }
+        return snapshot.copy(feedbackPermissions = permissions)
     }
 
     fun tidalAuth(): TidalAuth? = tidalAuth
 
     fun authenticationFailed() {
+        FeedbackAccess.onSignedOut()
+        TrackFeedback.onSignOut()
+        KelpServiceMethods.invalidateCatalog()
         update(AuthState.Unauthenticated)
     }
 
@@ -109,6 +132,7 @@ object KelpRuntime {
             .fold(
                 onSuccess = { result ->
                     if (result is AuthResult.Success) {
+                        FeedbackAccess.onSignedIn()
                         update(AuthState.Authenticated)
                         true
                     } else {
@@ -163,6 +187,7 @@ object KelpRuntime {
         return withContext(Dispatchers.IO) {
             runCatching { auth.finalizeLogin(redirectUri) }.fold(
                 onSuccess = {
+                    FeedbackAccess.onSignedIn()
                     update(AuthState.Authenticated)
                     true
                 },
@@ -180,6 +205,9 @@ object KelpRuntime {
      * cookies so the next login starts with a clean slate.
      */
     suspend fun logout() {
+        FeedbackAccess.onSignedOut()
+        TrackFeedback.onSignOut()
+        KelpServiceMethods.invalidateCatalog()
         streamingAuthInstance?.clearAll()
         withContext(Dispatchers.IO) {
             runCatching { tidalAuth?.auth?.logout() }
@@ -209,4 +237,13 @@ object KelpRuntime {
         message?.takeIf(String::isNotBlank) ?: fallback
 
     private const val CREDENTIALS_KEY = "com.loosewire.kelp.credentials"
+    private const val FeedbackPermissionLoadTimeoutMillis = 2_000L
+
+    internal fun resetAuthStateForTests() {
+        FeedbackAccess.onSignedOut()
+        TrackFeedback.onSignOut()
+        synchronized(snapshotLock) {
+            authSnapshot = AuthSnapshot(AuthState.MissingConfiguration)
+        }
+    }
 }

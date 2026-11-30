@@ -7,6 +7,8 @@ import com.loosewire.kelp.protocol.ArtistDetail
 import com.loosewire.kelp.protocol.ArtistRequest
 import com.loosewire.kelp.protocol.ArtistSummary
 import com.loosewire.kelp.protocol.CollectionRequest
+import com.loosewire.kelp.protocol.Feedback
+import com.loosewire.kelp.protocol.FeedbackSnapshot
 import com.loosewire.kelp.protocol.Page
 import com.loosewire.kelp.protocol.HomeFeed
 import com.loosewire.kelp.protocol.PlaylistDetail
@@ -15,6 +17,7 @@ import com.loosewire.kelp.protocol.PlaylistSummary
 import com.loosewire.kelp.protocol.ReleaseSummary
 import com.loosewire.kelp.protocol.SearchRequest
 import com.loosewire.kelp.protocol.SearchResults
+import com.loosewire.kelp.protocol.SetTrackFeedbackRequest
 import com.loosewire.kelp.protocol.TrackSummary
 import com.loosewire.kelp.protocol.KelpError
 import com.loosewire.kelp.protocol.KelpErrorCategory
@@ -154,6 +157,124 @@ class KelpServiceMethodsTest {
         requests.forEach { (method, payload) ->
             assertIs<LightResult.Success<String>>(KelpServiceMethods.dispatch(method, payload))
         }
+    }
+
+    @Test
+    fun setTrackFeedbackDispatchesAndReturnsTheSnapshot() {
+        KelpServiceMethods.initializeCatalog(object : Catalog {
+            override suspend fun collection(cursor: String?): Page<ReleaseSummary> =
+                Page(emptyList(), null)
+
+            override suspend fun setTrackFeedback(
+                trackId: String,
+                feedback: Feedback,
+                on: Boolean,
+            ): FeedbackSnapshot {
+                assertEquals("42", trackId)
+                assertEquals(Feedback.LIKE, feedback)
+                assertEquals(true, on)
+                return FeedbackSnapshot(trackId, liked = true, disliked = false)
+            }
+        })
+
+        val result = KelpServiceMethods.dispatch(
+            KelpRemoteMethod.SetTrackFeedback.id,
+            KelpRemoteMethod.SetTrackFeedback.encodeRequest(
+                SetTrackFeedbackRequest("42", Feedback.LIKE, on = true),
+            ),
+        )
+
+        val response = KelpRemoteMethod.SetTrackFeedback.decodeResponse(
+            assertIs<LightResult.Success<String>>(result).data,
+        )
+        assertEquals(FeedbackSnapshot("42", liked = true, disliked = false), response)
+    }
+
+    @Test
+    fun setTrackFeedbackWithoutCatalogReturnsUnavailable() {
+        KelpServiceMethods.initializeCatalog(null)
+        val failure = assertIs<LightResult.Error>(
+            KelpServiceMethods.dispatch(
+                KelpRemoteMethod.SetTrackFeedback.id,
+                KelpRemoteMethod.SetTrackFeedback.encodeRequest(
+                    SetTrackFeedbackRequest("42", Feedback.DISLIKE, on = true),
+                ),
+            ),
+        )
+
+        assertEquals(KelpErrorCategory.Unavailable, KelpError.decodeOrNull(failure.extra)?.category)
+    }
+
+    @Test
+    fun feedbackPermissionFailureKeepsThePermissionCategoryAndCode() {
+        KelpServiceMethods.initializeCatalog(object : Catalog {
+            override suspend fun collection(cursor: String?): Page<ReleaseSummary> =
+                Page(emptyList(), null)
+
+            override suspend fun setTrackFeedback(
+                trackId: String,
+                feedback: Feedback,
+                on: Boolean,
+            ): FeedbackSnapshot {
+                throw TidalCatalogException(
+                    KelpErrorCategory.Permission,
+                    "TIDAL did not allow liking songs for this account.",
+                    403,
+                )
+            }
+        })
+
+        val failure = assertIs<LightResult.Error>(
+            KelpServiceMethods.dispatch(
+                KelpRemoteMethod.SetTrackFeedback.id,
+                KelpRemoteMethod.SetTrackFeedback.encodeRequest(
+                    SetTrackFeedbackRequest("42", Feedback.LIKE, on = true),
+                ),
+            ),
+        )
+
+        assertEquals(LightResult.ErrorCode.NoPermission, failure.code)
+        assertEquals(KelpErrorCategory.Permission, KelpError.decodeOrNull(failure.extra)?.category)
+        assertTrue(KelpError.decodeOrNull(failure.extra)?.message?.contains("did not allow") == true)
+    }
+
+    @Test
+    fun onlySuccessfulDislikeAdvanceSkipsAndUndoNeverDoes() {
+        assertTrue(
+            KelpServiceMethods.shouldAdvanceAfterDislike(
+                feedback = Feedback.DISLIKE,
+                on = true,
+                requestedTrackId = "42",
+                currentTrackId = "42",
+            ),
+        )
+        assertEquals(
+            false,
+            KelpServiceMethods.shouldAdvanceAfterDislike(
+                feedback = Feedback.DISLIKE,
+                on = false,
+                requestedTrackId = "42",
+                currentTrackId = "42",
+            ),
+        )
+        assertEquals(
+            false,
+            KelpServiceMethods.shouldAdvanceAfterDislike(
+                feedback = Feedback.DISLIKE,
+                on = true,
+                requestedTrackId = "42",
+                currentTrackId = "43",
+            ),
+        )
+        assertEquals(
+            false,
+            KelpServiceMethods.shouldAdvanceAfterDislike(
+                feedback = Feedback.LIKE,
+                on = true,
+                requestedTrackId = "42",
+                currentTrackId = "42",
+            ),
+        )
     }
 
     @Test

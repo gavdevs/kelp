@@ -4,6 +4,8 @@ import com.loosewire.kelp.protocol.AlbumDetail
 import com.loosewire.kelp.protocol.ArtistDetail
 import com.loosewire.kelp.protocol.ArtistReleaseSection
 import com.loosewire.kelp.protocol.ArtistSummary
+import com.loosewire.kelp.protocol.Feedback
+import com.loosewire.kelp.protocol.FeedbackSnapshot
 import com.loosewire.kelp.protocol.HomeFeed
 import com.loosewire.kelp.protocol.Page
 import com.loosewire.kelp.protocol.PlaylistDetail
@@ -92,7 +94,7 @@ internal class TidalArtworkCache {
  * and maps the JSON:API response to protocol-owned [ReleaseSummary] models.
  */
 class TidalCatalog(
-    credentialsProvider: CredentialsProvider,
+    private val credentialsProvider: CredentialsProvider,
 ) : Catalog {
     private val retrofitProvider = RetrofitProvider()
     private val retrofit = retrofitProvider.provideRetrofit(
@@ -116,6 +118,16 @@ class TidalCatalog(
     private val discoveryMixesApi = client.createUserDiscoveryMixes()
     private val newReleaseMixesApi = client.createUserNewReleaseMixes()
     private val trackApi = client.createTracks()
+    private val feedbackBlocksApi = client.createUserRecommendationBlocks()
+    private val currentFeedbackApi = retrofit.create(CurrentFeedbackApi::class.java)
+    private val feedbackApi = TidalFeedbackApi(
+        RetrofitFeedbackTransport(
+            collectionTracks = tracksApi,
+            recommendationBlocks = feedbackBlocksApi,
+            reads = currentFeedbackApi,
+        ),
+    )
+
     private val artworkCache = TidalArtworkCache()
 
     override fun artworkUri(kind: CatalogArtworkKind, id: String): String? =
@@ -189,16 +201,25 @@ class TidalCatalog(
     }
 
     override suspend fun tracks(cursor: String?): Page<TrackSummary> {
+        val readVersion = TrackFeedback.readVersion()
         val response = tracksApi.userCollectionTracksIdRelationshipsItemsGet(
             id = "me",
             pageCursor = cursor,
             sort = listOf(SortByDateAddedDescending),
         )
         val body = response.successBody("songs")
-        return Page(
-            items = enrichedTracks(body.data.orEmpty().map { it.id }),
-            nextCursor = body.links.next?.let(TidalCatalogMapper::extractCursor),
+        val savedIds = body.data.orEmpty().map { it.id }
+        val nextCursor = body.links.next?.let(TidalCatalogMapper::extractCursor)
+        TrackFeedback.observeSavedTracks(
+            ids = savedIds,
+            requestCursor = cursor,
+            nextCursor = nextCursor,
+            hasMore = body.links.next != null,
+            readVersion = readVersion,
         )
+        val items = enrichedTracks(savedIds)
+        TrackFeedback.rememberTracks(items, readVersion)
+        return Page(items = items, nextCursor = nextCursor)
     }
 
     override suspend fun search(query: String): SearchResults {
@@ -282,7 +303,7 @@ class TidalCatalog(
         cacheArtwork(newReleases.included)
         val favorites = tracks(cursor = null).items.take(HomeTrackLimit)
 
-        return HomeFeed(
+        val feed = HomeFeed(
             mixes = (
                 TidalCatalogMapper.mapPlaylists(daily.data.orEmpty().map { it.id }, daily.included.orEmpty()) +
                     TidalCatalogMapper.mapPlaylists(
@@ -298,6 +319,11 @@ class TidalCatalog(
             recentTracks = RecentTracksStore.tracks().take(HomeTrackLimit),
             favoriteTracks = favorites,
         )
+        TrackFeedback.rememberTracks(feed.recentTracks + feed.favoriteTracks)
+        if (FeedbackAccess.permissions().canDislike) {
+            TrackFeedback.ensureBlockedHydrated(feedbackApi)
+        }
+        return feed
     }
 
     override suspend fun playlistDetail(playlist: PlaylistSummary): PlaylistDetail = PlaylistDetail(
@@ -346,6 +372,21 @@ class TidalCatalog(
             items = enrichedTracks(body.data.orEmpty().map { it.id }),
             nextCursor = body.links.next?.let(TidalCatalogMapper::extractCursor),
         )
+    }
+
+    override suspend fun setTrackFeedback(
+        trackId: String,
+        feedback: Feedback,
+        on: Boolean,
+    ): FeedbackSnapshot {
+        FeedbackAccess.loadGranted(credentialsProvider)
+        return TrackFeedback.set(feedbackApi, trackId, feedback, on)
+    }
+
+    override suspend fun hydrateFeedback(track: TrackSummary) {
+        FeedbackAccess.loadGranted(credentialsProvider)
+        TrackFeedback.rememberTrack(track)
+        TrackFeedback.hydrateForDisplay(feedbackApi, track)
     }
 
     override suspend fun similarTracks(track: TrackSummary): List<TrackSummary> {
@@ -1089,6 +1130,9 @@ interface Catalog {
     suspend fun similarTracks(track: TrackSummary): List<TrackSummary> =
         error("Similar tracks are not implemented")
     fun artworkUri(kind: CatalogArtworkKind, id: String): String? = null
+    suspend fun setTrackFeedback(trackId: String, feedback: Feedback, on: Boolean): FeedbackSnapshot =
+        error("Track feedback is not implemented")
+    suspend fun hydrateFeedback(track: TrackSummary) = Unit
 }
 
 class TidalCatalogException(
