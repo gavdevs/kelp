@@ -32,6 +32,8 @@ Kelp provides saved songs, albums, artists, playlists, daily mixes, and search i
    Keep `-r` when upgrading an existing Kelp install so Android replaces the app while preserving its data. A separate old Tide entry is not replaced because Tide used a different package ID.
 3. Open Kelp and sign in. The login runs in two steps back-to-back with the same TIDAL account (one for the catalog, one for playback) — complete them both.
 
+Like/dislike need a one-time re-consent after the required feedback scopes are added to the developer-app configuration.
+
 Kelp is **sideload-only** today. It can't go through Light's hosted tool builder, because the builder ignores companion modules and doesn't allowlist the TIDAL SDK — so the TIDAL code lives in a runtime-only server module inside the APK. If that ever changes upstream, this section changes first.
 
 ## Features

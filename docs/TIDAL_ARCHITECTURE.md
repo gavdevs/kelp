@@ -6,7 +6,7 @@ This document records the TIDAL Developer Platform constraints that shape Kelp. 
 
 - The Light SDK owns the tool lifecycle, UI primitives, binder transport, and detached audio service. Its service owns the player, queue, media session, and playback jobs.
 - The official TIDAL Android Auth module owns developer-app OAuth PKCE credentials and refresh for catalog calls. Kelp requests credentials from its `CredentialsProvider` for API work; it never copies tokens into the app protocol or preferences. A second, phono-style first-party PKCE sign-in (`TidalStreamingAuth`) stores separate streaming tokens in a private SharedPreferences file on the server side only.
-- The official TIDAL API module owns generated catalog calls. Kelp maps generated JSON:API resource objects into small protocol-owned models before they cross the Light binder. A narrow Retrofit adapter covers only the current Search route while the latest Android release still carries the preceding generated shape.
+- The official TIDAL API module owns generated catalog calls. Kelp maps JSON:API resources into small protocol-owned models before they cross the Light binder. Narrow Retrofit adapters share its credential provider and cover current Search, track metadata, and feedback routes where the generated API shape differs.
 - Kelp resolves full-length streams through the private `playbackinfopostpaywall` endpoint with first-party credentials. Developer-app tokens only resolve previews. The SDK plays these sources. The official TIDAL Player module is not used.
 - The app module never imports TIDAL SDK types. The merged server module is the integration boundary and exposes typed, versioned Kelp RPC methods.
 
@@ -17,6 +17,9 @@ This document records the TIDAL Developer Platform constraints that shape Kelp. 
 | Saved albums | `userCollectionAlbums/me/relationships/items` | `collection.read` | Third party | Sort by `-addedAt`; documented include is `items`. |
 | Saved artists | `userCollectionArtists/me/relationships/items` | `collection.read` | Third party | Sort by `name`; documented include is `items`. |
 | Saved songs | `userCollectionTracks/me/relationships/items` | `collection.read` | Third party | Sort by `-addedAt`; documented include is `items`. |
+| Like / unlike | `POST` / `DELETE /v2/userCollectionTracks/me/relationships/items` | `collection.write`, `w_usr` | Developer-app catalog session | JSON:API track identifiers; reversible collection write. |
+| Dislike / undo | `POST` / `DELETE /v2/userRecommendationBlocks/me/relationships/tracks` | `w_usr` | Developer-app catalog session; account probe pending | One track per request; `409` means the block limit is reached. |
+| Read recommendation blocks | `GET /v2/userRecommendationBlocks/me/relationships/tracks` | `recommendations.read`, `r_usr` | Developer-app catalog session; account probe pending | Session-only blocked-track state. |
 | Search | `searchResults?filter[query]=…` | `search.read` | Third party | Android API 0.3.53 was generated from schema 1.10.86 and still exposes `searchResults/{id}`. Kelp's narrow compatibility adapter implements the current 1.10.115 route and multi-resource response. |
 | Artist albums | `artists/{id}/relationships/albums` | none beyond valid credentials | Third party | Required include is `albums`. |
 | Artist songs | `artists/{id}/relationships/tracks` | none beyond valid credentials | Third party | Requires `collapseBy`; include is `tracks`. |
@@ -52,6 +55,15 @@ Two consequences worth keeping true:
 Reading the library never changes the queue, and no car request may create a second player, session or
 notification.
 
+## Feedback
+
+Like is a collection write: it adds a song to My Collection; unlike removes it. Dislike is a recommendation block; undo removes the block. The two are independent, so a song can be both liked and disliked. A successful new dislike advances the currently playing song; undo does not.
+
+Feedback uses the existing developer-app credential provider, not the first-party streaming token. The owner-account scope/token probe is still required; no live TIDAL acceptance is claimed. Scope requests remain build configuration, not hard-coded additions. Missing permissions disable the affected controls and are named in Settings. A `403` disables that operation without signing out or retrying; a `401` asks for sign-in again.
+
+Liked and blocked ids live only in memory and are discarded on sign-out. Saved-song reads hydrate known likes. A cold single-song lookup filters the collection by title and artist and matches the returned id; it never pages the whole collection. An inconclusive read remains unknown rather than becoming false.
+
+Writes update the server cache optimistically and roll back on failure; the phone shows pending until the write is accepted. A block-limit `409` leaves the prior state unchanged without retry. Feedback retries `429` once after a short backoff, then reports rate limiting; server and network failures ask the listener to retry.
 
 ## Playback and quality
 

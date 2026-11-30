@@ -39,6 +39,16 @@ The Now Playing screen should prioritize:
 
 Album and playlist screens should put `PLAY` and `SHUFFLE` in the bottom action bar, followed by a numbered text track list. Artwork is optional context, never the primary navigation surface.
 
+## Track feedback
+
+- Now Playing has separate Like and Dislike controls. Like saves to My Collection; dislike blocks recommendations and advances playback after the block succeeds. Undo is explicit; neither control changes the other.
+- Feedback uses only SDK icons with text labels: outline/filled stars for Like and the mute icon for Dislike. This SDK has no heart or thumb icon; labels distinguish the actions and their states without custom glyphs or color.
+- Unknown is never guessed: an unread or inconclusive state is not shown as unliked or unblocked.
+- Missing write permissions disable the affected controls rather than pretending feedback worked. Settings names the missing permission.
+- Pending feedback is stated plainly and ignores further presses until the write finishes. Only an accepted write is shown as the new state.
+- Failed feedback restores the previous state and names the failed action on one line. A full block list says the limit is reached; expired sessions ask for sign-in again.
+- Saved songs reflect accepted likes and unlikes without a manual refresh. Feedback lists are session-only and clear on sign-out.
+
 ## Settings
 
 Settings contains only implemented behavior:
@@ -46,6 +56,7 @@ Settings contains only implemented behavior:
 - continuous playback: continue with similar music when the chosen queue ends, or stop at its end;
 - streaming policy (read-only): lossless preferred, with High/Low fallback when unavailable;
 - background playback and LightOS theme behavior (read-only);
+- feedback permissions (read-only), including the reason Like or Dislike is unavailable;
 - sign out, with pending/failure feedback and retry.
 
 Wi-Fi/mobile quality selection, normalization, explicit-content filtering, and downloads are not currently applied by the player; their former preference-only controls were removed rather than implying they worked. No stored account data is cleared by that UI cleanup.
