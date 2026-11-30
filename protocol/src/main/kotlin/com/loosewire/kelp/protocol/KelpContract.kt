@@ -120,6 +120,12 @@ sealed interface KelpRemoteMethod<TRequest, TResponse> : LightRemoteMethod<TRequ
         override val requestSerializer = serializer<PlayerCommandRequest>()
         override val responseSerializer = serializer<PlaybackSnapshot>()
     }
+
+    object SetTrackFeedback : KelpRemoteMethod<SetTrackFeedbackRequest, FeedbackSnapshot> {
+        override val id = "com.loosewire.kelp.feedback.set.v1"
+        override val requestSerializer = serializer<SetTrackFeedbackRequest>()
+        override val responseSerializer = serializer<FeedbackSnapshot>()
+    }
 }
 
 val kelpRemoteMethods: Map<String, KelpRemoteMethod<*, *>> = listOf(
@@ -140,4 +146,5 @@ val kelpRemoteMethods: Map<String, KelpRemoteMethod<*, *>> = listOf(
     KelpRemoteMethod.GetPlayback,
     KelpRemoteMethod.StartPlayback,
     KelpRemoteMethod.ControlPlayback,
+    KelpRemoteMethod.SetTrackFeedback,
 ).associateBy { it.id }

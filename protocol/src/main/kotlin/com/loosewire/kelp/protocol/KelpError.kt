@@ -10,6 +10,10 @@ enum class KelpErrorCategory {
     Timeout,
     Protocol,
     Unavailable,
+    Permission,
+    LimitReached,
+    RateLimited,
+    Server,
 }
 
 @Serializable

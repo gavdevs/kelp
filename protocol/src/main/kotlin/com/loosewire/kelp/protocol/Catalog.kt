@@ -167,6 +167,9 @@ data class PlaybackSnapshot(
     val isLoading: Boolean = false,
     val playWhenReady: Boolean = isPlaying,
     val error: KelpError? = null,
+    val liked: Boolean? = null,
+    val disliked: Boolean? = null,
+    val feedbackPermissions: FeedbackPermissions = FeedbackPermissions(),
 )
 
 @Serializable

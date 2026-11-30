@@ -22,6 +22,7 @@ enum class AuthState {
 data class AuthSnapshot(
     val state: AuthState,
     val errorMessage: String? = null,
+    val feedbackPermissions: FeedbackPermissions = FeedbackPermissions(),
 ) {
     val canSignIn: Boolean
         get() = state == AuthState.Unauthenticated || state == AuthState.Error
