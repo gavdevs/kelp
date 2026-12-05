@@ -13,7 +13,9 @@ android {
     signingConfigs {
         // Light's shared development key is required for local SDK-built APKs.
         create("lightsdkDev") {
-            storeFile = file("../../light-sdk/sdk/keys/lightsdk-dev.jks")
+            storeFile = rootProject.file(
+                providers.gradleProperty("kelp.sdkPath").getOrElse("../light-sdk"),
+            ).resolve("sdk/keys/lightsdk-dev.jks")
             storePassword = "android"
             keyAlias = "lightsdk-dev"
             keyPassword = "android"

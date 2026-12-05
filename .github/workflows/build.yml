@@ -18,14 +18,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gavdevs/light-sdk
-          ref: 251237ef3778c907c5dbd89e84685532c9d99a28
+          ref: d2076ee72d91cae827e8d49cb264342e700ea750
           path: light-sdk
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Build a release APK of Kelp.
 #
-# Runs the unit tests, builds :app:assembleRelease (minified with R8, signed
-# with the shared light-sdk dev key), and copies the artifact to dist/.
+# Runs the unit tests, builds :app:assembleRelease (minified with R8), and
+# copies the APK to dist/. Uses the shared Light SDK dev key unless CI supplies
+# the release signing configuration.
 #
-# Requirements: JDK 17, an Android SDK with platform 36, and the Light SDK
+# Requirements: JDK 21, an Android SDK with platform 36, and the Light SDK
 # checked out at ../light-sdk.
 #
 # Toolchain resolution order:
-#   JDK 17:      $JAVA_HOME (if 17) -> sdkman -> /usr/lib/jvm -> /tmp/kelp-jdk17
+#   JDK 21:      $JAVA_HOME (if 21) -> sdkman -> ~/.local/opt -> /usr/lib/jvm
 #   Android SDK: $ANDROID_HOME -> sdk.dir in local.properties -> ~/Android/Sdk
 #                -> /tmp/kelp-android-sdk
 #
@@ -26,27 +27,27 @@ for arg in "$@"; do
     esac
 done
 
-# --- JDK 17 ---------------------------------------------------------------------
+# --- JDK 21 ---------------------------------------------------------------------
 
-jdk_is_17() {
-    [ -x "$1/bin/java" ] && "$1/bin/java" -version 2>&1 | grep -q 'version "17'
+jdk_is_21() {
+    [ -x "$1/bin/java" ] && "$1/bin/java" -version 2>&1 | grep -E 'version "21[."]' >/dev/null
 }
 
-if jdk_is_17 "${JAVA_HOME:-}"; then
+if jdk_is_21 "${JAVA_HOME:-}"; then
     : "${JAVA_HOME:?}"
 else
     found=""
     for candidate in \
-        "$HOME"/.sdkman/candidates/java/17* \
-        /usr/lib/jvm/*17* \
-        /tmp/kelp-jdk17; do
-        if jdk_is_17 "$candidate"; then
+        "$HOME"/.sdkman/candidates/java/21* \
+        "$HOME"/.local/opt/temurin21 \
+        /usr/lib/jvm/*21*; do
+        if jdk_is_21 "$candidate"; then
             found="$candidate"
             break
         fi
     done
     if [ -z "$found" ]; then
-        echo "error: no JDK 17 found. Install one and set JAVA_HOME." >&2
+        echo "error: no JDK 21 found. Install one and set JAVA_HOME." >&2
         exit 1
     fi
     export JAVA_HOME="$found"
@@ -84,11 +85,6 @@ if [ ! -d ../light-sdk ]; then
     exit 1
 fi
 
-sdk_branch="$(git -C ../light-sdk branch --show-current 2>/dev/null || echo unknown)"
-if [ "$sdk_branch" != "codex/kelp-official-sdk" ]; then
-    echo "warning: ../light-sdk is on '$sdk_branch' (expected 'codex/kelp-official-sdk')" >&2
-fi
-
 # --- Version + artifact paths --------------------------------------------------------
 
 version_name="$(awk -F'"' '/^versionName *=/ {print $2; exit}' app/lighttool.toml)"
@@ -102,7 +98,7 @@ artifact="kelp-v${version_name}-vc${version_code}.apk"
 echo "==> environment"
 echo "    JAVA_HOME=$JAVA_HOME"
 echo "    ANDROID_HOME=$ANDROID_HOME"
-echo "    light-sdk branch: $sdk_branch"
+echo "    light-sdk revision: $(git -C ../light-sdk rev-parse HEAD)"
 
 if $run_tests; then
     echo "==> unit tests"

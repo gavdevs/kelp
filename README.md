@@ -66,20 +66,20 @@ playback from anything it shows.
   entries with a **More** row for the next page.
 - Playback started in the car is ordinary SDK playback: it continues when Kelp's UI closes, and the
   in-memory queue is still lost on force-stop or reboot.
-- Like and dislike are not part of this yet.
+- Like and dislike are available in Now Playing on the phone, not in Gearslip.
 - The official TIDAL app does not allow third-party hosts to browse its library, which is why Kelp is the
   app that gives TIDAL to Gearslip.
 
 ## Build it yourself
 
-Builds require JDK 17, Android SDK platform 36, and the companion `gavdevs/light-sdk` fork at `../light-sdk` on `main`. The fork carries the `LightAudioQueueSessions` streaming API and the companion cert override Kelp needs; Kelp and its companion SDK changes must ship together.
+Builds require JDK 21 (JVM targets remain 17), Android SDK platform 36, and the companion `gavdevs/light-sdk` fork at `../light-sdk`. Check out `d2076ee72d91cae827e8d49cb264342e700ea750`, the revision used by CI for the car library. For a checkout elsewhere, pass `-Pkelp.sdkPath=/path/to/light-sdk` to Gradle.
 
 ```bash
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For release-quality builds (runs the tests, R8, signed, into `dist/`):
+For a local release build (runs the tests and R8, signs with the dev key, and copies the APK into `dist/`):
 
 ```bash
 scripts/build-release.sh
@@ -87,9 +87,9 @@ scripts/build-release.sh
 
 You'll also want your own TIDAL developer credentials in `local.properties` (see `local.properties.example`) if you're hacking rather than installing releases.
 
-Local builds default to one worker, two JVM-visible processors, a 1.5 GiB heap, and in-process Kotlin compilation, following Lightious's low-resource build setup. The playback migration was built against adjacent SDK `52fbc5a8aedbd3c4c88037580709e53540086229`; existing local SDK changes were preserved.
+Local builds default to one worker, two JVM-visible processors, a 1.5 GiB heap, and in-process Kotlin compilation, following Lightious's low-resource build setup.
 
-CI runs tests + assemble on every push; pushing a matching `v*` tag publishes a signed release automatically.
+CI runs tests and debug assemble on main pushes and pull requests. A matching stable `v<versionName>` tag publishes a signed release. The separately guarded `v0.2.7-preview.1` tag builds a signed GitHub prerelease for sideloading; it does not become the latest release.
 
 ### Background playback
 

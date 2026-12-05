@@ -1,0 +1,173 @@
+name: test prerelease
+
+on:
+  push:
+    tags: ["v*-preview.*"]
+
+jobs:
+  preview:
+    if: github.repository == 'gavdevs/kelp' && github.ref == 'refs/tags/v0.2.7-preview.1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: kelp
+        shell: bash
+    env:
+      PREVIEW_APK: dist/kelp-v0.2.7-vc9.apk
+    steps:
+      - name: Checkout Kelp
+        uses: actions/checkout@v4
+        with:
+          path: kelp
+          persist-credentials: false
+
+      - name: Verify preview tag and app version
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+
+          with open('app/lighttool.toml', 'rb') as source:
+              tool = tomllib.load(source)['tool']
+          if (os.environ['GITHUB_REF_NAME'], tool['versionName'], tool['versionCode']) != (
+              'v0.2.7-preview.1', '0.2.7', 9
+          ):
+              raise SystemExit('Expected preview tag v0.2.7-preview.1 and app version 0.2.7 (9)')
+          PY
+
+      - name: Checkout companion light-sdk
+        uses: actions/checkout@v4
+        with:
+          repository: gavdevs/light-sdk
+          ref: d2076ee72d91cae827e8d49cb264342e700ea750
+          path: light-sdk
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and verify signed preview APK
+        env:
+          TIDAL_CLIENT_ID: ${{ secrets.TIDAL_CLIENT_ID }}
+          TIDAL_CLIENT_SCOPES: ${{ secrets.TIDAL_CLIENT_SCOPES }}
+          TIDAL_CLIENT_REDIRECT_URI: ${{ secrets.TIDAL_CLIENT_REDIRECT_URI }}
+          TIDE_RELEASE_KEYSTORE_B64: ${{ secrets.TIDE_RELEASE_KEYSTORE_B64 }}
+          TIDE_RELEASE_STORE_PASSWORD: ${{ secrets.TIDE_RELEASE_STORE_PASSWORD }}
+          TIDE_RELEASE_KEY_ALIAS: ${{ secrets.TIDE_RELEASE_KEY_ALIAS }}
+          TIDE_RELEASE_KEY_PASSWORD: ${{ secrets.TIDE_RELEASE_KEY_PASSWORD }}
+        run: |
+          for variable in TIDAL_CLIENT_ID TIDAL_CLIENT_SCOPES TIDAL_CLIENT_REDIRECT_URI \
+            TIDE_RELEASE_KEYSTORE_B64 TIDE_RELEASE_STORE_PASSWORD TIDE_RELEASE_KEY_ALIAS \
+            TIDE_RELEASE_KEY_PASSWORD; do
+            if [[ -z ${!variable:-} ]]; then
+              echo "Missing required Actions secret: $variable" >&2
+              exit 1
+            fi
+          done
+          umask 077
+          TIDE_RELEASE_KEYSTORE=$(mktemp "$RUNNER_TEMP/kelp-preview.XXXXXXXX")
+          export TIDE_RELEASE_KEYSTORE
+          trap 'rm -f "$TIDE_RELEASE_KEYSTORE"' EXIT
+          printf '%s' "$TIDE_RELEASE_KEYSTORE_B64" | base64 --decode > "$TIDE_RELEASE_KEYSTORE"
+          unset TIDE_RELEASE_KEYSTORE_B64
+
+          scripts/build-release.sh
+
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          badging=$("$tools/aapt2" dump badging "$PREVIEW_APK")
+          if [[ $badging != "package: name='com.loosewire.kelp' versionCode='9' versionName='0.2.7'"* ]]; then
+            echo "Unexpected package or version in preview APK" >&2
+            exit 1
+          fi
+
+          # Check exact DEX string constants without logging or writing secret values.
+          python3 - <<'PY'
+          import os
+          import struct
+          import zipfile
+
+          expected = {name: os.environ[name].encode() for name in (
+              'TIDAL_CLIENT_ID', 'TIDAL_CLIENT_SCOPES', 'TIDAL_CLIENT_REDIRECT_URI',
+          )}
+          missing = set(expected.values())
+          with zipfile.ZipFile(os.environ['PREVIEW_APK']) as apk:
+              for entry in apk.namelist():
+                  if not (entry.startswith('classes') and entry.endswith('.dex')):
+                      continue
+                  dex = apk.read(entry)
+                  count, ids = struct.unpack_from('<II', dex, 56)
+                  for i in range(count):
+                      start, = struct.unpack_from('<I', dex, ids + 4 * i)
+                      while dex[start] & 0x80:  # Skip ULEB128 UTF-16 length.
+                          start += 1
+                      start += 1
+                      missing.discard(dex[start:dex.index(b'\0', start)])
+                      if not missing:
+                          break
+                  if not missing:
+                      break
+          if missing:
+              names = ', '.join(name for name, value in expected.items() if value in missing)
+              raise SystemExit('Preview APK missing catalog configuration: ' + names)
+          print('Preview APK catalog configuration verified')
+          PY
+
+          expected=$(keytool -exportcert -keystore "$TIDE_RELEASE_KEYSTORE" \
+            -storepass:env TIDE_RELEASE_STORE_PASSWORD -alias "$TIDE_RELEASE_KEY_ALIAS" \
+            | sha256sum | cut -d ' ' -f 1)
+          certs=$("$tools/apksigner" verify --print-certs "$PREVIEW_APK")
+          signer=$(awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $2 }' <<< "$certs")
+          if [[ $signer != "$expected" ]]; then
+            echo "Preview APK does not have exactly the configured release signer" >&2
+            exit 1
+          fi
+          echo "Preview APK release signer SHA-256: $signer"
+
+          cd dist
+          apk=${PREVIEW_APK##*/}
+          sha256sum "$apk" > checksums.txt
+          cat > release-notes.txt <<EOF
+          # Kelp 0.2.7 test preview 1
+
+          Experimental Light Phone III sideload only; not a Light hosted-builder release.
+          Includes Like/Dislike in Now Playing on the phone and the Gearslip car library
+          for browsing and starting playback. No car feedback controls, AirPlay, or Cast.
+
+          Requires a paid TIDAL subscription and both catalog and playback sign-in.
+          Feedback requires the corresponding TIDAL permissions; re-consent may be needed.
+
+          Verify the download with \`sha256sum -c checksums.txt\`, then install with
+          \`adb install -r $apk\`. In-place upgrades require a matching signer; a
+          dev-signed install cannot be upgraded with this APK.
+          Signer certificate SHA-256: \`$signer\`.
+
+          Not verified: live TIDAL feedback, owner-account scope grants, Gearslip binding
+          and in-car browse/play, physical Light Phone III installation or layout, and
+          screen-off playback transitions. This preview is for owner testing.
+          EOF
+
+      - name: Create GitHub test prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Kelp ${{ github.ref_name }}
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          body_path: kelp/dist/release-notes.txt
+          files: |
+            kelp/dist/kelp-v0.2.7-vc9.apk
+            kelp/dist/checksums.txt
+            kelp/dist/release-notes.txt
