@@ -102,6 +102,8 @@ dependencies {
     implementation("com.tidal.sdk:auth:0.10.1") {
         exclude(group = "com.google.crypto.tink", module = "tink-android")
     }
+    // TIDAL Auth still links the pre-0.7 Instant classes; Tool Manager needs the newer API.
+    implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.7.1-0.6.x-compat")
     implementation("com.tidal.sdk:tidalapi:0.3.53") {
         exclude(group = "com.google.crypto.tink", module = "tink-android")
     }
