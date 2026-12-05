@@ -6,7 +6,7 @@ on:
 
 jobs:
   preview:
-    if: github.repository == 'gavdevs/kelp' && github.ref == 'refs/tags/v0.2.7-preview.1'
+    if: github.repository == 'gavdevs/kelp' && github.ref == 'refs/tags/v0.2.7-preview.2'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -32,9 +32,9 @@ jobs:
           with open('app/lighttool.toml', 'rb') as source:
               tool = tomllib.load(source)['tool']
           if (os.environ['GITHUB_REF_NAME'], tool['versionName'], tool['versionCode']) != (
-              'v0.2.7-preview.1', '0.2.7', 9
+              'v0.2.7-preview.2', '0.2.7', 9
           ):
-              raise SystemExit('Expected preview tag v0.2.7-preview.1 and app version 0.2.7 (9)')
+              raise SystemExit('Expected preview tag v0.2.7-preview.2 and app version 0.2.7 (9)')
           PY
 
       - name: Checkout companion light-sdk
@@ -134,13 +134,18 @@ jobs:
             echo "Preview APK does not have exactly the configured release signer" >&2
             exit 1
           fi
+          stable_signer=f2079c8a040df2e3e8116171e26979c89003e0ade0438dd9a1f53e1637d85f52
+          if [[ $signer != "$stable_signer" ]]; then
+            echo "Preview APK signer does not match the stable Kelp release signer" >&2
+            exit 1
+          fi
           echo "Preview APK release signer SHA-256: $signer"
 
           cd dist
           apk=${PREVIEW_APK##*/}
           sha256sum "$apk" > checksums.txt
           cat > release-notes.txt <<EOF
-          # Kelp 0.2.7 test preview 1
+          # Kelp 0.2.7 test preview 2
 
           Experimental Light Phone III sideload only; not a Light hosted-builder release.
           Includes Like/Dislike in Now Playing on the phone and the Gearslip car library
